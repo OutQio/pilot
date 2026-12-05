@@ -3,7 +3,7 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.4.9 (URL dedup before fetch + EXIF/alpha-safe webp reencode + 2000px cap)');
+console.info('[ProductCopier] background.js build 5.6.0 (price + barcode copy; upscaling via the Pilot Hub)');
 
 // ── Single source of truth for the Gemini model ──────────────────────────────
 // Also referenced in options.js — keep both in sync if you change the model.
@@ -54,13 +54,29 @@ const IMAGE_NORMALIZE_DEFAULTS = Object.freeze({
   alphaThreshold: 30,              // alpha < this counts as transparent (drop)
 });
 
+// ── Upscaling via the Pilot Hub (Upscayl on the iMac) ─────────────────────────
+// Optional, chosen per paste in the popup. A small source photo is sent to the
+// hub, upscaled 4× there and shrunk back to ≤ REENCODE_MAX_DIM, then goes
+// through exactly the same cover normalisation / gallery re-encode as any
+// other image — upscaling only changes what those steps start from.
+// The hub address and team key live in chrome.storage.local.hub ({ url, key }).
+const UPSCALE = Object.freeze({
+  defaultHubUrl : 'https://pilot.ranin.dpdns.org',
+  smallBelow    : 800,                         // "small only": longest side under this
+  // The hub refuses bigger inputs so one job stays inside Cloudflare's 100 s
+  // limit; checking here too saves uploading an image that would bounce.
+  maxSide       : { fast: 1600, best: 1200 },
+  timeoutMs     : 100_000,
+});
+
 // ── Message router ─────────────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   switch (msg.action) {
     case 'fetchImages':
       // msg.normalize is forwarded from settings.normalizeImages (default true).
       // Set to false to bypass normalisation and ship the original bytes.
-      fetchImagesBatched(msg.urls, msg.normalize !== false)
+      // msg.upscale is { mode: 'small'|'all', quality: 'fast'|'best' } or null.
+      fetchImagesBatched(msg.urls, msg.normalize !== false, msg.upscale ?? null)
         .then(sendResponse)
         .catch(() => sendResponse([]));
       return true;   // keep port open for async response
@@ -225,8 +241,12 @@ async function normalizeImageBlob(input, opts = {}, label = '') {
 // brand-style framing matters most. Subsequent gallery images keep their
 // original size, format, and framing so detail / context shots aren't
 // destructively recropped.
-async function fetchImagesBatched(urls, normalize = true) {
+async function fetchImagesBatched(urls, normalize = true, upscale = null) {
   if (!urls?.length) return [];
+  // Resolve the hub once per paste. No saved key means no upscaling, silently —
+  // the popup already greys the switch out in that case.
+  const hub = upscale ? await getHub() : null;
+  const up  = hub ? { ...upscale, hub } : null;
   // Dedup exact-URL duplicates BEFORE fetching. The DOM scraper's per-source
   // dedup (computeImageBase) handles size-variant URLs, but identical URLs
   // can still slip through when the same image appears as e.g. <#landingImage>
@@ -238,13 +258,13 @@ async function fetchImagesBatched(urls, normalize = true) {
     console.info(`[ProductCopier] 🧹 deduped ${before - urls.length} duplicate URL(s) before fetch`);
   }
   const start = Date.now();
-  console.info(`[ProductCopier] 📥 fetching ${urls.length} image(s), normalize-first=${normalize}`);
+  console.info(`[ProductCopier] 📥 fetching ${urls.length} image(s), normalize-first=${normalize}, upscale=${up ? `${up.mode}/${up.quality}` : 'off'}`);
   const out = [];
   for (let i = 0; i < urls.length; i += LIMITS.imgBatchSize) {
     const batch   = urls.slice(i, i + LIMITS.imgBatchSize);
     const settled = await Promise.allSettled(
       // Only image #0 (the cover / first gallery slot in Salla) gets normalised.
-      batch.map((url, j) => fetchProductImage(url, i + j, normalize && (i + j) === 0))
+      batch.map((url, j) => fetchProductImage(url, i + j, normalize && (i + j) === 0, up))
     );
     settled.forEach(r => { if (r.status === 'fulfilled' && r.value) out.push(r.value); });
   }
@@ -260,13 +280,17 @@ async function fetchImagesBatched(urls, normalize = true) {
   return out;
 }
 
-async function fetchProductImage(url, idx, normalize = true) {
+async function fetchProductImage(url, idx, normalize = true, up = null) {
   if (!url || url.startsWith('data:') || url.startsWith('blob:')) return null;
   let result = await fetchAsBase64(url, LIMITS.productImageBytes, LIMITS.imgFetchMs);
   if (!result) {
     console.warn(`[ProductCopier] ⚠️ fetch failed for image #${idx + 1}: ${url}`);
     return null;
   }
+  // Upscale BEFORE normalising, so the cover template and the gallery
+  // re-encode both work from the sharper pixels.
+  let upscaled = false, upscaleError;
+  if (up) ({ result, upscaled, upscaleError } = await maybeUpscale(result, up, `image #${idx + 1}`));
   if (normalize) {
     // Cover image — full brand normalisation: auto-crop → centre on a white
     // 1000×1000 square with 15% margin → encode as WebP.
@@ -285,7 +309,86 @@ async function fetchProductImage(url, idx, normalize = true) {
     mimeType   : result.mimeType,
     filename   : `product-${idx + 1}.${ext}`,
     originalUrl: url,
+    upscaled,
+    upscaleError,
   };
+}
+
+// ── Pilot Hub client ──────────────────────────────────────────────────────────
+async function getHub() {
+  const { hub } = await chrome.storage.local.get(['hub']);
+  if (!hub?.key) return null;
+  return { url: (hub.url || UPSCALE.defaultHubUrl).replace(/\/+$/, ''), key: hub.key };
+}
+
+// Why a chain instead of letting the 3-wide fetch batch hit the hub in
+// parallel? The hub runs one Upscayl job at a time anyway, and a request
+// queued behind two others can blow past Cloudflare's 100 s cut-off while it
+// waits. Sending them one by one keeps every request's clock to its own job.
+let hubChain = Promise.resolve();
+function viaHub(job) {
+  const run = hubChain.then(job);
+  hubChain = run.catch(() => {});
+  return run;
+}
+
+// Returns { result, upscaled, upscaleError }. Never throws: any problem keeps
+// the original image so a paste can't fail because the iMac is offline.
+async function maybeUpscale(input, up, label) {
+  const keep = (upscaleError) => ({ result: input, upscaled: false, upscaleError });
+  if (/svg|gif/i.test(input.mimeType)) return keep();
+
+  let w, h;
+  try {
+    const bm = await createImageBitmap(input.blob);
+    w = bm.width; h = bm.height;
+    bm.close?.();
+  } catch { return keep(); }
+
+  const longest = Math.max(w, h);
+  const limit = up.mode === 'all'
+    ? UPSCALE.maxSide[up.quality]
+    : Math.min(UPSCALE.smallBelow, UPSCALE.maxSide[up.quality]);
+  if (longest >= limit) {
+    console.info(`[ProductCopier] ⬆️ ${label} is ${w}×${h} — big enough, not upscaling`);
+    return keep();
+  }
+
+  try {
+    return await viaHub(async () => {
+      const start = Date.now();
+      const resp = await fetch(
+        `${up.hub.url}/v1/upscale?quality=${up.quality}&maxDim=${REENCODE_MAX_DIM}`,
+        {
+          method      : 'POST',
+          credentials : 'omit',
+          cache       : 'no-store',
+          headers     : { 'x-pilot-key': up.hub.key, 'Content-Type': input.mimeType || 'application/octet-stream' },
+          body        : input.blob,
+          signal      : AbortSignal.timeout(UPSCALE.timeoutMs),
+        }
+      );
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        // 422 = the hub thinks it's already big enough; not an error worth showing.
+        if (resp.status === 422) return keep();
+        throw new Error(err.error ?? `Pilot Hub HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      console.info(
+        `[ProductCopier] ⬆️ upscaled ${label}: ${w}×${h} → ${resp.headers.get('X-Pilot-To') ?? '?'} ` +
+        `(${up.quality}, ${(blob.size / 1024) | 0} KB) in ${((Date.now() - start) / 1000).toFixed(1)}s`
+      );
+      return {
+        result   : { base64: await blobToBase64(blob), mimeType: blob.type || 'image/jpeg', blob },
+        upscaled : true,
+      };
+    });
+  } catch (e) {
+    const reason = e?.name === 'TimeoutError' ? 'انتهت المهلة' : (e?.message || 'خطأ غير معروف');
+    console.warn(`[ProductCopier] ⚠️ upscale failed for ${label} (using original):`, reason);
+    return keep(reason);
+  }
 }
 
 // ── WebP-only re-encode (no crop, no resize, except a safety dimension cap) ──

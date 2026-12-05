@@ -11,6 +11,47 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.6.0] — 2026-12-05
+
+### Added
+- **Copy the price and barcode.** Copy now also reads the product's current
+  selling price (with its currency) and its barcode (GTIN / EAN / UPC), and
+  Paste puts them into Salla's **السعر** and **الباركود** fields.
+  - Price: JSON-LD offers → microdata → Open Graph price meta → Amazon's
+    price box. Handles Arabic digits and both decimal styles. Sale price wins
+    over a listed "was" price.
+  - Barcode: JSON-LD / microdata `gtin*` / `isbn` (incl. ProductGroup
+    variants) → labelled spec rows (Amazon "EAN"/"UPC", «الباركود») → a
+    Salla-style `sku` that is itself a 12–14 digit barcode → Shopify's
+    `/products/<handle>.js` (the variant on screen, else the first in stock).
+    Only 8/12/13/14-digit codes with a valid check digit are accepted.
+  - The popup shows both after Copy and warns when the price isn't in riyals.
+    A missing price or barcode is skipped and never fails the paste. Salla's
+    separate GTIN field is left alone.
+
+## [5.5.0] — 2026-12-04
+
+### Added
+- **Image upscaling with Upscayl, on your iMac.** A new switch in step 2,
+  «تكبير الصور بدقة أعلى», sends small source photos to the **Pilot Hub** before
+  they're processed. Choose *الصغيرة فقط* (under 800 px) or *كل الصور*, and *سريع*
+  or *أعلى جودة*. Upscaled images then go through the same cover template and
+  gallery re-encode as before, so invariant #3 is unchanged. If the iMac can't be
+  reached, the original photos are used and the paste status says why.
+- **Pilot Hub** (`hub/`): a zero-dependency Node server on the iMac, under its
+  own macOS user `pilot`, behind the `pilot` tunnel at `pilot.ranin.dpdns.org` (kept off biteora.com) and a team key.
+  It runs one job at a time and refuses inputs that would take longer than
+  Cloudflare's 100 s limit. See `hub/README.md`.
+- Settings section **تكبير الصور — Pilot Hub**: hub address, team key and a
+  connection test.
+
+### Changed
+- **Renamed to Pilot · بيلوت** with a new identity: a lime arrow logo on black,
+  hot pink used only as an accent, and the Alexandria typeface bundled in
+  `fonts/`. The popup and options page are restyled, the icons are regenerated
+  (16/32/48/128), and the popup footer reads its version from the manifest.
+  Brand assets and their generator are in `brand/`.
+
 ## [5.4.9] — 2026-04-27
 
 ### Fixed

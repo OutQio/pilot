@@ -1,60 +1,103 @@
-# Product Copier → Salla (AI)
+<p><img src="brand/logo/pilot-lockup-dark.png" alt="Pilot · بيلوت" width="360"></p>
 
-Chrome extension that copies a product from any e-commerce page and pastes it
-into Salla's `Add Product` form — with optional Gemini-powered Arabic rewriting
-and brand-template image normalisation.
+# Pilot · بيلوت
+
+*Formerly Product Copier → Salla (AI).* Chrome extension that copies a product
+from any e-commerce page and pastes it into Salla's `Add Product` form — with
+optional Gemini-powered Arabic rewriting, brand-template image normalisation,
+and optional photo upscaling with Upscayl on your own Mac (the Pilot Hub).
 
 > Originally built for one Salla store's data-entry team. Open-sourced so
 > any team running a Salla store can fork, adapt the rewrite rules + image
 > template to their own brand, and ship their own.
 
-**Current version:** 5.4.9 · **Manifest:** MV3 · **Min Chrome:** 103
+**Current version:** 5.6.0 · **Manifest:** MV3 · **Min Chrome:** 103
 
 ---
 
-## 🤖 Don't read all this — let Claude do it for you
+## 🛠️ Starter kit for vibe coders
 
-This repo is **designed to be used through Claude.** You don't need to be
-technical. You don't need to read this README front to back. You just
-need to:
+This isn't a finished product. **It's a working starter kit you fork and
+have Claude develop further** — new features, new sites, new models, new
+brands, whatever your store needs.
 
-### Option A — Claude.ai (the web app)
+You can already use it as-is (Salla store + Gemini rewrite + image
+template). What makes it a good starter is everything around the code:
 
-1. Open <https://claude.ai>
-2. Paste this URL in the chat: `https://github.com/OutQio/pilot`
-3. Tell Claude what you want, in plain English. Suggested first prompts:
+- 📐 [`CLAUDE.md`](./CLAUDE.md) is the project memory Claude reads
+  automatically. Invariants, file map, extension points, "where each
+  knob lives" pointers, and the symptom→fix table — so when you ask
+  Claude to build a feature, it knows exactly where to plug in.
+- 🧩 [`.claude/commands/`](./.claude/commands/) ships 6 slash commands
+  for the common jobs (setup, configure, test, troubleshoot, release,
+  extend). Auto-discovered by Claude Code.
+- 🛡️ CI on every PR — `node --check` + ESLint + a custom version-stamp
+  consistency check. Branch protection on `main` blocks any merge that
+  would break the build, so vibe-coding doesn't introduce silent
+  regressions.
+- 📋 [`CONTRIBUTING.md`](./CONTRIBUTING.md) + PR template + Conventional
+  Commits + CHANGELOG flow — Claude follows this end-to-end when you
+  say "ship it", so your fork stays clean even if you never touch the
+  code yourself.
 
-   <table>
-   <tr><th>What you want</th><th>What to type</th></tr>
-   <tr><td>First-time install</td><td><code>Set me up with this Chrome extension. Walk me through every step.</code></td></tr>
-   <tr><td>Configure for your own store</td><td><code>My store is at https://&lt;your-store&gt;. Look at it, sample some products, and write me the rewrite rules.</code></td></tr>
-   <tr><td>Test it works</td><td><code>Test it on this product: https://&lt;a-product-url&gt;. Walk me through it.</code></td></tr>
-   <tr><td>Fix a problem</td><td><code>Something isn't working: &lt;describe what you see&gt;. Help me figure it out.</code></td></tr>
-   </table>
+### The expected flow
 
-   Claude reads the repo's [`CLAUDE.md`](./CLAUDE.md) automatically and
-   knows exactly how to help with each of those.
+1. **Fork** this repo on GitHub (one click)
+2. **Clone** your fork, open it with [Claude Code](https://claude.com/claude-code)
+3. **Build** — describe what you want, let Claude write the diff,
+   review it, ask for changes, approve
+4. **Ship** — Claude opens a PR, CI runs, you merge
 
-### Option B — Claude Code (the desktop / terminal app)
+You're directing the build, not writing the code. Claude does the
+JavaScript. You do the product thinking.
 
-1. Clone the repo: `git clone https://github.com/OutQio/pilot.git`
-2. Open the folder with [Claude Code](https://claude.com/claude-code)
-3. Type one of the project-level slash commands the repo ships with:
-   - `/setup` — full first-time setup walkthrough
-   - `/configure-store <storefront-url>` — derive rewrite rules from your live catalog
-   - `/test-on <product-url>` — copy + paste smoke test
-   - `/troubleshoot <symptom>` — diagnostic flow
-   - `/release <patch|minor|major>` — ship a new version (for maintainers)
+### Option A — Claude.ai (web app, no install)
 
-That's it. The rest of this README is for people who want to read the code
-themselves.
+Paste `https://github.com/OutQio/pilot` (or your fork URL) and type one of these:
+
+| What you want | What to type |
+|---|---|
+| **Build a new feature** | `Add CSV bulk-import: a new tab in the popup that lets me paste a list of product URLs, then runs Copy+Paste on each one. Plan it first, show me the diff, then implement.` |
+| **Add a site the scraper misses** | `Scraping doesn't work on <site>. Visit a product page, figure out the DOM pattern, add a site-specific path in content_copy.js.` |
+| **Switch the AI model** | `Replace Gemini with Claude Sonnet 4.6 via the Anthropic API. Update background.js + options.js + the test endpoint, keep responseMimeType-equivalent JSON output, bump version.` |
+| **Reshape the brand template** | `Change image normalisation to 1200×1200 with 8% margin and a #f5f5f5 background. Update IMAGE_NORMALIZE_DEFAULTS, bump the version, run CI.` |
+| **Tune the rewrite voice** | `My store is https://<your-store>. Sample 5 products, derive rewrite rules in my voice, then suggest improvements to the existing rules in my saved storage.` |
+| **First-time install** | `Set me up with this Chrome extension end-to-end.` |
+| **Test it works** | `Test it on this product: https://<a-product>.` |
+| **Fix a problem** | `Something's wrong: <what you see>. Help me figure it out.` |
+| **Ship the changes** | `Bump a patch, update CHANGELOG, open a PR, merge once CI is green.` |
+
+For each of these Claude already knows the file map, the invariants
+(version bump in three places, responseMimeType+thinkingBudget required,
+no Gemini in the copy step, …), and the PR + CI flow — all from
+`CLAUDE.md`.
+
+### Option B — Claude Code (CLI, slash commands)
+
+```bash
+git clone https://github.com/<your-username>/pilot.git
+cd pilot
+claude
+```
+
+Then any of:
+
+| Command | When |
+|---|---|
+| **`/setup`** | First-time install of the extension |
+| **`/configure-store <storefront-url>`** | Auto-derive rewrite rules from a live catalog |
+| **`/test-on <product-url>`** | Copy+paste smoke test |
+| **`/troubleshoot <symptom>`** | Diagnostic flow |
+| **`/extend <what-you-want>`** | Plan + implement a new feature |
+| **`/release <patch\|minor\|major>`** | Version bump → CI → PR → merge |
 
 ---
 
 ## What it does
 
-1. **Copy** — Scrape the title, description, and product images from any
-   e-commerce page (DOM-only, instant, no API call). Universal — battle-tested
+1. **Copy** — Scrape the title, description, product images, price and
+   barcode (GTIN / EAN / UPC) from any e-commerce page (DOM-only, instant, no
+   API call). Universal — battle-tested
    on Amazon (incl. amazon.sa), eBay, Allbirds (Shopify), Extra, Jarir,
    Carrefour KSA, Lulu Hypermarket, Hnak, Jomla, plus generic Salla / Shopify /
    WooCommerce / Magento / BigCommerce.
@@ -67,11 +110,22 @@ themselves.
      (e.g. "title format: brand-Arabic - product type+spec - colour").
    - Toggle OFF → original DOM-extracted text goes in as-is.
 
+   The price and barcode go into Salla's **السعر** and **الباركود** fields
+   exactly as the source shows them (no currency conversion). If the price
+   isn't in riyals, the popup warns you to check it before saving.
+
 3. **Image normalisation** — The cover image is auto-cropped (white/transparent
    edges removed), centred on a 1000×1000 white canvas with 15% margin, and
    re-encoded as WebP. Gallery images keep their original framing but are also
    re-encoded as WebP (with EXIF orientation honoured + a 2000 px longest-side
    safety cap).
+
+4. **Upscaling (optional)** — Toggle **`تكبير الصور بدقة أعلى`** in step 2 and
+   small source photos are sent to the **Pilot Hub**, a tiny server on your Mac
+   that runs [Upscayl](https://github.com/upscayl/upscayl) on its GPU, before
+   step 3 runs. Pick "small only" (under 800 px) or "all", and fast or best
+   quality. If the hub can't be reached, the originals are used. Setup and
+   operations: [`hub/README.md`](./hub/README.md).
 
 ---
 
@@ -84,7 +138,7 @@ themselves.
    ```
 2. Open `chrome://extensions` → toggle **Developer mode** ON
 3. Click **Load unpacked** → select the cloned folder
-4. Verify version says **5.4.9** under the extension name
+4. Verify version says **5.6.0** under the extension name
 5. Click the extension icon → **Options (⚙️)** → paste a Gemini API key from
    [Google AI Studio](https://aistudio.google.com/app/apikey) → click **اختبار**
    to confirm

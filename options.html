@@ -2,17 +2,20 @@
 <html dir="rtl" lang="ar">
 <head>
   <meta charset="UTF-8"/>
-  <title>إعدادات Product Copier</title>
+  <title>إعدادات Pilot</title>
   <link rel="stylesheet" href="options.css"/>
 </head>
 <body>
 <div class="container">
 
   <div class="logo">
-    <div class="logo-icon">🛍️</div>
+    <svg class="logo-icon" viewBox="0 0 512 512" aria-hidden="true">
+      <rect width="512" height="512" rx="116" fill="#111111"/>
+      <path d="M376 136 L136 240 L240 272 L272 376 Z" fill="#C9EF35" stroke="#C9EF35" stroke-width="44" stroke-linejoin="round"/>
+    </svg>
     <div>
-      <h1>Product Copier → Salla</h1>
-      <p>الإعدادات — Gemini AI Edition v5.0</p>
+      <h1>بيلوت <span class="latin">pilot</span></h1>
+      <p>الإعدادات</p>
     </div>
   </div>
 
@@ -38,6 +41,31 @@
       <button class="btn btn-test"    id="btnTest" type="button">🧪 اختبار</button>
     </div>
     <div id="apiStatus" class="status" role="status" aria-live="polite"></div>
+  </div>
+
+  <!-- ── Pilot Hub: upscaling on the iMac ── -->
+  <div class="section">
+    <div class="section-title">⬆️ تكبير الصور — Pilot Hub</div>
+    <div class="feature-card">
+      <h3>تكبير الصور الصغيرة على الآي ماك</h3>
+      <p>
+        عند تفعيل «تكبير الصور بدقة أعلى» في النافذة، تُرسل الصور الصغيرة إلى الآي ماك
+        ليكبّرها Upscayl قبل تجهيزها ولصقها في سلة. إذا لم يكن الآي ماك متاحاً تُستخدم الصور الأصلية.
+      </p>
+    </div>
+    <label for="hubUrl">عنوان Pilot Hub</label>
+    <input type="text" id="hubUrl" placeholder="https://pilot.ranin.dpdns.org" autocomplete="off" spellcheck="false"/>
+    <label for="hubKey" style="margin-top:14px">مفتاح الفريق</label>
+    <p class="hint">مفتاح خاص بفريقك، يحصل عليه المسؤول من ملف <code>.env.hub</code>. لا تشاركه خارج الفريق.</p>
+    <div class="key-input-wrap">
+      <input type="password" id="hubKey" placeholder="••••••••" autocomplete="off" spellcheck="false"/>
+      <button class="toggle-eye" id="toggleHubEye" type="button" aria-label="إظهار/إخفاء المفتاح">👁️</button>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" id="btnSaveHub" type="button">💾 حفظ</button>
+      <button class="btn btn-test"    id="btnTestHub" type="button">🧪 اختبار الاتصال</button>
+    </div>
+    <div id="hubStatus" class="status" role="status" aria-live="polite"></div>
   </div>
 
   <!-- ── Rewrite rules ── -->

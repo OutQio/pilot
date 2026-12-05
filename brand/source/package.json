@@ -1,0 +1,8 @@
+{
+  "name": "qafza-brand-source",
+  "private": true,
+  "type": "module",
+  "description": "Regenerates brand/logo and brand/icons. Not part of the extension.",
+  "scripts": { "build": "node build-brand.mjs" },
+  "dependencies": { "opentype.js": "1.3.4", "sharp": "0.33.5" }
+}
