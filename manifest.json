@@ -1,9 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "Product Copier → Salla (AI)",
-  "version": "5.4.9",
-  "description": "انسخ المنتج من أي متجر والصقه في سلة مع دعم Gemini AI",
+  "name": "Pilot · بيلوت — من أي متجر إلى سلة",
+  "short_name": "Pilot",
+  "version": "5.6.0",
+  "description": "انسخ المنتج من أي متجر والصقه في سلة، مع إعادة كتابة بالذكاء الاصطناعي وتكبير الصور",
   "minimum_chrome_version": "103",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "permissions": [
     "activeTab",
     "scripting",
@@ -20,7 +27,10 @@
   },
   "action": {
     "default_popup": "popup.html",
+    "default_title": "Pilot",
     "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }

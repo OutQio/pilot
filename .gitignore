@@ -26,3 +26,6 @@ build/
 !.claude/commands/
 !.claude/agents/
 !.claude/settings.json
+
+# Brand generator downloads its fonts on first run
+brand/source/fonts/

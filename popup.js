@@ -59,13 +59,38 @@ function setStatus(el, msg, type) {
 }
 function clearStatus(el) { el.className = 'status'; }
 
+// "129 ر.س" for riyals, "12.99 USD" for other currencies, "129" when the
+// source page didn't say.
+function formatPrice(price) {
+  if (!price?.amount) return '';
+  return price.currency === 'SAR' ? `${price.amount} ر.س` : [price.amount, price.currency].filter(Boolean).join(' ');
+}
+
+// Salla stores sell in riyals, so a price copied in another currency is
+// almost certainly wrong as-is. Unknown currency → no warning.
+function foreignCurrencyWarning(price) {
+  return price?.amount && price.currency && price.currency !== 'SAR'
+    ? `⚠️ السعر بعملة ${price.currency} — راجعه قبل الحفظ`
+    : '';
+}
+
 function showPreview(data) {
   document.getElementById('previewTitle').textContent = data.title || 'بدون عنوان';
-  document.getElementById('previewBadges').innerHTML  =
+  // Title, price and barcode come from the source page, so they go in via
+  // textContent rather than the innerHTML string below.
+  const badges = document.getElementById('previewBadges');
+  badges.innerHTML  =
     `<span class="pbadge pbadge-blue">📷 ${data.images?.length ?? 0} صورة</span>` +
     `<span class="pbadge pbadge-green">📝 ${data.description ? 'وصف ✓' : 'لا وصف'}</span>` +
     (data.aiExtracted  ? '<span class="pbadge pbadge-purple">🤖 AI</span>'   : '') +
     (data.aiRewritten  ? '<span class="pbadge pbadge-orange">✍️ مُعاد كتابته</span>' : '');
+  for (const text of [data.price && `💰 ${formatPrice(data.price)}`, data.barcode && `🏷️ ${data.barcode}`]) {
+    if (!text) continue;
+    const span = document.createElement('span');
+    span.className   = 'pbadge';
+    span.textContent = text;
+    badges.append(span);
+  }
   document.getElementById('preview').classList.add('on');
 }
 
@@ -104,13 +129,20 @@ const copyStatus     = document.getElementById('copyStatus');
 const pasteStatus    = document.getElementById('pasteStatus');
 const rewriteToggle  = document.getElementById('rewriteToggle');
 const rewriteRow     = document.getElementById('rewriteRow');
+const upscaleToggle  = document.getElementById('upscaleToggle');
+const upscaleRow     = document.getElementById('upscaleRow');
+const upscaleBox     = document.getElementById('upscaleBox');
+const upscaleOpts    = document.getElementById('upscaleOpts');
+
+document.getElementById('footerVersion').textContent =
+  `pilot ${chrome.runtime.getManifest().version}`;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // Initialise on popup open
 // ══════════════════════════════════════════════════════════════════════════════
 async function init() {
-  const { productData, geminiKey, rewriteRules } =
-    await chrome.storage.local.get(['productData', 'geminiKey', 'rewriteRules']);
+  const { productData, geminiKey, rewriteRules, hub, upscalePrefs } =
+    await chrome.storage.local.get(['productData', 'geminiKey', 'rewriteRules', 'hub', 'upscalePrefs']);
 
   if (productData) {
     showPreview(productData);
@@ -131,8 +163,42 @@ async function init() {
     rewriteRow.classList.add('disabled');
     rewriteRow.title = 'أضف قواعد إعادة الكتابة في الإعدادات لتفعيل هذا الخيار';
   }
+
+  // Upscale switch: needs the Pilot Hub team key from Settings. The last
+  // choices are remembered under their own 'upscalePrefs' key, so saving the
+  // options page's 'settings' object can never wipe them.
+  const prefs = upscalePrefs ?? {};
+  const canUpscale = !!hub?.key;
+  upscaleToggle.checked  = canUpscale && !!prefs.enabled;
+  upscaleToggle.disabled = !canUpscale;
+  document.getElementById(prefs.mode === 'all' ? 'upModeAll' : 'upModeSmall').checked = true;
+  document.getElementById(prefs.quality === 'best' ? 'upQBest' : 'upQFast').checked = true;
+  if (!canUpscale) {
+    upscaleRow.classList.add('disabled');
+    upscaleRow.title = 'أضف مفتاح Pilot Hub في الإعدادات لتفعيل تكبير الصور';
+  }
+  applyUpscaleToggle();
 }
 init();
+
+function upscaleChoice() {
+  return {
+    mode   : document.querySelector('input[name="upMode"]:checked')?.value    === 'all'  ? 'all'  : 'small',
+    quality: document.querySelector('input[name="upQuality"]:checked')?.value === 'best' ? 'best' : 'fast',
+  };
+}
+function applyUpscaleToggle() {
+  const on = upscaleToggle.checked && !upscaleToggle.disabled;
+  upscaleOpts.hidden = !on;
+  upscaleBox.classList.toggle('on', on);
+}
+async function saveUpscalePrefs() {
+  applyUpscaleToggle();
+  await chrome.storage.local.set({ upscalePrefs: { enabled: upscaleToggle.checked, ...upscaleChoice() } });
+}
+upscaleToggle.addEventListener('change', saveUpscalePrefs);
+document.querySelectorAll('input[name="upMode"], input[name="upQuality"]')
+  .forEach(el => el.addEventListener('change', saveUpscalePrefs));
 
 document.getElementById('btnSettings').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
@@ -182,9 +248,14 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
 
     setStatus(
       copyStatus,
-      `✅ تم النسخ!\n` +
-      `📷 ${productData.images?.length ?? 0} صورة\n` +
-      `📝 الوصف: ${productData.description ? '✓' : '✗'}`,
+      [
+        '✅ تم النسخ!',
+        `📷 ${productData.images?.length ?? 0} صورة`,
+        `📝 الوصف: ${productData.description ? '✓' : '✗'}`,
+        `💰 السعر: ${formatPrice(productData.price) || '✗'}`,
+        `🏷️ الباركود: ${productData.barcode || '✗'}`,
+        foreignCurrencyWarning(productData.price),
+      ].filter(Boolean).join('\n'),
       'success'
     );
 
@@ -211,9 +282,11 @@ async function extractWithDOM(tab, imgLimit) {
     target: { tabId: tab.id },
     files : ['content_copy.js'],
   });
+  // content_copy.js may still be fetching a Shopify barcode; it exposes that
+  // as window.__copiedProductReady (capped at 4 s inside the scraper).
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    func  : () => window.__copiedProduct ?? null,
+    func  : async () => { await window.__copiedProductReady; return window.__copiedProduct ?? null; },
   });
 
   copyBar.show(60, '📦 البيانات جاهزة...');
@@ -250,6 +323,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
   // overwrite a "rewrite failed" warning with the "paste OK" success message
   // and the user would never see the failure reason.
   let rewriteOutcome = 'skipped';   // 'skipped' | 'ok' | 'failed:<reason>'
+  let upscaleLine    = '';
 
   try {
     // ── (Optional) Rewrite title + description with Gemini before pasting ───
@@ -315,17 +389,32 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     if (productData.images?.length) {
       const { settings } = await chrome.storage.local.get(['settings']);
       const normalize = settings?.normalizeImages !== false;     // default ON
+      const upscale   = upscaleToggle.checked && !upscaleToggle.disabled ? upscaleChoice() : null;
       pasteBar.show(30,
-        normalize
-          ? `🎨 تجهيز ${productData.images.length} صورة بأسلوب متجرك...`
-          : `⬇️ تحميل ${productData.images.length} صورة...`
+        upscale
+          ? `⬆️ تكبير الصور على الآي ماك... قد يستغرق دقيقة`
+          : normalize
+            ? `🎨 تجهيز ${productData.images.length} صورة بأسلوب متجرك...`
+            : `⬇️ تحميل ${productData.images.length} صورة...`
       );
       imagesBase64 = await chrome.runtime.sendMessage({
         action   : 'fetchImages',
         urls     : productData.images,
         normalize,
-      });
+        upscale,
+      }) ?? [];
       pasteBar.show(60, `✅ تم تجهيز ${imagesBase64.length} صورة`);
+
+      // Same idea as rewriteOutcome: keep the upscale result visible in the
+      // final status so a failed upscale doesn't hide behind "paste OK".
+      if (upscale) {
+        const done   = imagesBase64.filter(im => im.upscaled).length;
+        const failed = imagesBase64.find(im => im.upscaleError)?.upscaleError;
+        upscaleLine =
+          done   ? `⬆️ تم تكبير ${done} صورة` :
+          failed ? `⚠️ لم يتم تكبير الصور: ${failed}` :
+                   '⬆️ الصور كبيرة بما يكفي، لم تحتج تكبيراً';
+      }
     }
 
     // ── Inject pasteIntoSalla from paste_salla.js then call it ───────────────
@@ -336,8 +425,11 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     });
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func  : (t, d, imgs) => pasteIntoSalla(t, d, imgs),
-      args  : [title, description, imagesBase64],
+      func  : (t, d, imgs, extras) => pasteIntoSalla(t, d, imgs, extras),
+      args  : [title, description, imagesBase64, {
+        price  : productData.price?.amount ?? null,
+        barcode: productData.barcode ?? null,
+      }],
     });
 
     pasteBar.show(100, '✅ اكتمل!');
@@ -350,13 +442,14 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
         ? `⚠️ لم تتم إعادة الكتابة: ${rewriteOutcome.slice('failed:'.length)}`
         : '';
 
+    const currencyLine = result?.priceOk ? foreignCurrencyWarning(productData.price) : '';
     const headLine = result?.success ? `✅ تم اللصق!` : `⚠️ اكتمل مع تنبيهات:`;
     const tone     = result?.success
-      ? (rewriteOutcome.startsWith('failed:') ? 'warn' : 'success')
+      ? (rewriteOutcome.startsWith('failed:') || upscaleLine.startsWith('⚠️') || currencyLine ? 'warn' : 'success')
       : 'warn';
     setStatus(
       pasteStatus,
-      [headLine, rewriteLine, result?.message].filter(Boolean).join('\n'),
+      [headLine, rewriteLine, upscaleLine, currencyLine, result?.message].filter(Boolean).join('\n'),
       tone
     );
 

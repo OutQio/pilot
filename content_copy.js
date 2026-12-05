@@ -1,6 +1,6 @@
 // content_copy.js
-// Injected into the source product page. Extracts title, description, and images.
-// Result stored on window.__copiedProduct (read back by popup.js).
+// Injected into the source product page. Extracts title, description, images,
+// price and barcode. Result stored on window.__copiedProduct (read back by popup.js).
 //
 // Designed to be universal across e-commerce platforms — covers Salla, Shopify,
 // WooCommerce, Magento, BigCommerce, OpenCart, PrestaShop, and generic stores
@@ -11,7 +11,7 @@
 
   // Build stamp — bump on every change so we can verify in DevTools that
   // Chrome is loading the latest version (no cached service-worker copy).
-  console.info('[ProductCopier] content_copy.js build 5.4.9 (paste-time rewrite, image normaliser, hardened JSON parser)');
+  console.info('[ProductCopier] content_copy.js build 5.6.0 (copies price + barcode)');
 
   // ── Selector lists — defined once, used consistently throughout ──────────────
   // Order matters: more specific / higher-quality selectors come first.
@@ -98,6 +98,22 @@
     '#main-image-container img',
   ];
 
+  // Visible price boxes — only consulted when the page has no structured price
+  // data (Amazon publishes none). Each must point at ONE price, not a list.
+  // On Amazon, .a-text-price is the struck-through "List Price" in the same box.
+  const PRICE_SELECTORS = [
+    '#corePrice_feature_div .a-price:not(.a-text-price) .a-offscreen',   // Amazon (current layout)
+    '#corePriceDisplay_desktop_feature_div .a-price:not(.a-text-price) .a-offscreen',
+    '#apex_desktop .a-price:not(.a-text-price) .a-offscreen',
+    '#priceblock_dealprice',                              // Amazon (legacy)
+    '#priceblock_ourprice',
+    '#price_inside_buybox',
+  ];
+
+  // Spec-table rows that may carry a labelled barcode (Amazon "EAN"/"UPC",
+  // Arabic stores "الباركود"). The label is checked before the value is used.
+  const BARCODE_ROW_SELECTORS = 'tr, #detailBullets_feature_div li';
+
   // Junk URL fragments we never want as a product image.
   // Lowercased before comparison; matches anywhere in the URL.
   const JUNK_URL_FRAGMENTS = [
@@ -154,6 +170,27 @@
     if (url.startsWith('data:') || url.startsWith('blob:')) return null;
     const cleaned = decodeUrlEntities(url.trim());
     try { return new URL(cleaned, location.href).href; } catch { return null; }
+  }
+
+  // Every Product-like object in the page's JSON-LD. Recurses into @graph;
+  // accepts Product, ItemPage, ProductGroup and skips Organization (some
+  // stores misuse it for the brand logo).
+  function jsonLdProducts() {
+    const items = [];
+    document.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+      try {
+        const parsed = JSON.parse(s.textContent);
+        const queue  = Array.isArray(parsed) ? [...parsed] : [parsed];
+        while (queue.length) {
+          const item = queue.shift();
+          if (!item || typeof item !== 'object') continue;
+          if (Array.isArray(item['@graph'])) queue.push(...item['@graph']);
+          const type = [].concat(item['@type'] ?? []).join(',');
+          if (/Product|ItemPage|ProductGroup/i.test(type)) items.push(item);
+        }
+      } catch { /* malformed JSON-LD */ }
+    });
+    return items;
   }
 
   // Pick the highest-resolution candidate from a srcset attribute.
@@ -477,37 +514,20 @@
     }
 
     // B. JSON-LD structured data (most semantically correct source)
-    // Accept Product, ItemPage, ProductGroup; recurse into @graph; skip
-    // Organization (some stores misuse it for the brand logo).
-    document.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
-      try {
-        const parsed = JSON.parse(s.textContent);
-        const items  = [];
-        const queue  = Array.isArray(parsed) ? [...parsed] : [parsed];
-        while (queue.length) {
-          const item = queue.shift();
-          if (!item || typeof item !== 'object') continue;
-          if (Array.isArray(item['@graph'])) queue.push(...item['@graph']);
-          items.push(item);
-        }
-        items.forEach(item => {
-          const type = [].concat(item['@type'] ?? []).join(',');
-          if (!/Product|ItemPage|ProductGroup/i.test(type)) return;
-          [].concat(item.image ?? []).forEach((img, i) => {
-            const raw = typeof img === 'string' ? img : (img.url ?? img.contentUrl ?? '');
-            const abs = toAbs(raw);
-            if (abs) add(abs, 100 - i);
-          });
-          // Some stores nest images inside Offer.image
-          [].concat(item.offers ?? []).forEach(offer => {
-            [].concat(offer?.image ?? []).forEach((img, i) => {
-              const raw = typeof img === 'string' ? img : (img.url ?? img.contentUrl ?? '');
-              const abs = toAbs(raw);
-              if (abs) add(abs, 80 - i);
-            });
-          });
+    jsonLdProducts().forEach(item => {
+      [].concat(item.image ?? []).forEach((img, i) => {
+        const raw = typeof img === 'string' ? img : (img?.url ?? img?.contentUrl ?? '');
+        const abs = toAbs(raw);
+        if (abs) add(abs, 100 - i);
+      });
+      // Some stores nest images inside Offer.image
+      [].concat(item.offers ?? []).forEach(offer => {
+        [].concat(offer?.image ?? []).forEach((img, i) => {
+          const raw = typeof img === 'string' ? img : (img?.url ?? img?.contentUrl ?? '');
+          const abs = toAbs(raw);
+          if (abs) add(abs, 80 - i);
         });
-      } catch { /* malformed JSON-LD */ }
+      });
     });
 
     // C. Schema.org microdata (itemprop="image")
@@ -629,12 +649,187 @@
     return results.slice(0, limit).map(r => r.url);
   }
 
+  // ── Price + barcode ──────────────────────────────────────────────────────────
+  // Why structured data first? Stores publish the selling price and the GTIN
+  // in JSON-LD / microdata / meta tags for Google Shopping, so they're
+  // machine-readable and theme-independent. Visible text is only a fallback,
+  // because themes print "was" prices, instalment amounts and bundle prices
+  // right next to the real one.
+
+  // Arabic-Indic (٠-٩) and Persian (۰-۹) digits → ASCII. Both blocks start at
+  // a code point ending in 0, so the low 4 bits are the digit's value.
+  function toAsciiDigits(s) {
+    return String(s).replace(/[٠-٩۰-۹]/g, d => String(d.charCodeAt(0) & 0x0F));
+  }
+
+  // "SAR 1,299.00" / "١٬٢٩٩٫٥٠ ر.س" / 1299 → "1299" / "1299.5"; junk → null.
+  function parsePriceText(raw) {
+    if (raw == null) return null;
+    const s = toAsciiDigits(raw).replace(/٫/g, '.').replace(/٬/g, ',');
+    let num = s.match(/\d[\d.,]*/)?.[0].replace(/[.,]+$/, '');
+    if (!num) return null;
+    const lastDot = num.lastIndexOf('.'), lastComma = num.lastIndexOf(',');
+    if (lastDot >= 0 && lastComma >= 0) {
+      // Both marks present: whichever comes last is the decimal point.
+      num = lastDot > lastComma ? num.replace(/,/g, '') : num.replace(/\./g, '').replace(',', '.');
+    } else if (lastComma >= 0) {
+      // Comma only: "129,50" is a decimal, "1,299" a thousands separator.
+      num = /^\d+,\d{1,2}$/.test(num) ? num.replace(',', '.') : num.replace(/,/g, '');
+    } else if (num.split('.').length > 2) {
+      num = num.replace(/\./g, '');                                   // "1.299.000"
+    }
+    const n = Number(num);
+    return Number.isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : null;
+  }
+
+  // Currency from visible price text, for sources that don't state it as a code.
+  const CURRENCY_HINTS = [
+    [/SAR|ر\.?\s?س|ريال|﷼/, 'SAR'], [/AED|د\.?\s?إ|درهم/, 'AED'],
+    [/KWD|د\.?\s?ك/, 'KWD'],        [/QAR|ر\.?\s?ق/, 'QAR'],
+    [/BHD|د\.?\s?ب/, 'BHD'],        [/OMR|ر\.?\s?ع/, 'OMR'],
+    [/EGP|ج\.?\s?م/, 'EGP'],        [/EUR|€/, 'EUR'],
+    [/GBP|£/, 'GBP'],               [/USD|\$/, 'USD'],
+  ];
+  function currencyFromText(text = '') {
+    return CURRENCY_HINTS.find(([re]) => re.test(text))?.[1] ?? null;
+  }
+  function currencyCode(c) {
+    return typeof c === 'string' && /^[A-Za-z]{3}$/.test(c.trim()) ? c.trim().toUpperCase() : null;
+  }
+
+  // Product objects plus their ProductGroup variants: a group often carries
+  // no offer of its own, only its variants do.
+  function productsWithVariants() {
+    return jsonLdProducts().flatMap(p => [p, ...[].concat(p.hasVariant ?? [])]);
+  }
+
+  // → { amount: '129', currency: 'SAR' | null } or null
+  function extractPrice() {
+    // A. JSON-LD Offer / AggregateOffer
+    for (const product of productsWithVariants()) {
+      for (const offer of [].concat(product?.offers ?? [])) {
+        if (!offer || typeof offer !== 'object') continue;
+        // priceSpecification can list both the list ("was") price and the
+        // sale price; the sale price is what the shopper pays now.
+        const specs  = [].concat(offer.priceSpecification ?? []);
+        const spec   = specs.find(sp => !/ListPrice|StrikethroughPrice/i.test(sp?.priceType ?? '')) ?? specs[0];
+        const amount = parsePriceText(offer.price ?? offer.lowPrice ?? spec?.price);
+        if (amount) return { amount, currency: currencyCode(offer.priceCurrency ?? spec?.priceCurrency) };
+      }
+    }
+
+    // B. Schema.org microdata
+    const ip = document.querySelector('[itemprop="price"]');
+    const ipAmount = parsePriceText(ip?.getAttribute('content') || ip?.textContent);
+    if (ipAmount) {
+      const ic = document.querySelector('[itemprop="priceCurrency"]');
+      return {
+        amount  : ipAmount,
+        currency: currencyCode(ic?.getAttribute('content') || ic?.textContent) ?? currencyFromText(ip.textContent),
+      };
+    }
+
+    // C. Open Graph product meta (Shopify, WooCommerce SEO plugins)
+    const meta = n => document.querySelector(`meta[property="${n}"], meta[name="${n}"]`)?.content;
+    const metaAmount = parsePriceText(meta('product:price:amount') || meta('og:price:amount'));
+    if (metaAmount) {
+      return { amount: metaAmount, currency: currencyCode(meta('product:price:currency') || meta('og:price:currency')) };
+    }
+
+    // D. Visible price box
+    for (const sel of PRICE_SELECTORS) {
+      const text   = document.querySelector(sel)?.textContent;
+      const amount = parsePriceText(text);
+      if (amount) return { amount, currency: currencyFromText(text) };
+    }
+    return null;
+  }
+
+  // GTIN check digit (mod 10, weights 3,1,3… from the right). Filters out the
+  // internal SKUs and model numbers some stores put in their gtin fields.
+  function validGtin(d) {
+    if (!/^(\d{8}|\d{12,14})$/.test(d)) return false;
+    let sum = 0;
+    for (let i = d.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(d[i]) * w;
+    return (10 - (sum % 10)) % 10 === Number(d.at(-1));
+  }
+
+  // First valid GTIN in a value that may hold several ("4006381333931, 4006…")
+  // or a hyphenated ISBN ("978-3-16-148410-0").
+  function pickGtin(raw) {
+    if (raw == null || typeof raw === 'object') return null;
+    const tokens = toAsciiDigits(raw).replace(/(\d)-(?=\d)/g, '$1').match(/\d+/g) ?? [];
+    return tokens.find(validGtin) ?? null;
+  }
+
+  const GTIN_KEYS = ['gtin13', 'gtin12', 'gtin14', 'gtin8', 'gtin', 'isbn'];
+
+  // → validated GTIN / EAN / UPC string, or null
+  function extractBarcode() {
+    // A. JSON-LD: on the product, its offers, or its variants
+    for (const product of productsWithVariants()) {
+      for (const node of [product, ...[].concat(product?.offers ?? [])]) {
+        for (const k of GTIN_KEYS) {
+          const g = pickGtin(node?.[k]);
+          if (g) return g;
+        }
+      }
+    }
+
+    // B. Schema.org microdata
+    for (const k of GTIN_KEYS) {
+      const el = document.querySelector(`[itemprop="${k}"]`);
+      const g  = pickGtin(el?.getAttribute('content') || el?.textContent);
+      if (g) return g;
+    }
+
+    // C. Labelled spec-table rows. Case-sensitive on purpose: /ean/i would
+    // match "clean" or "Ocean".
+    for (const row of document.querySelectorAll(BARCODE_ROW_SELECTORS)) {
+      const label = row.querySelector('th, .a-text-bold, td')?.textContent ?? '';
+      if (!/\b(?:EAN|UPC|GTIN|ISBN-13)\b|باركود/.test(label)) continue;
+      const g = pickGtin(row.textContent.replace(label, ''));
+      if (g) return g;
+    }
+
+    // D. Salla stores put the barcode in the JSON-LD `sku`. Trusted only when
+    // the whole SKU is a 12–14 digit code with a valid check digit, which an
+    // internal SKU almost never is.
+    for (const product of productsWithVariants()) {
+      for (const node of [product, ...[].concat(product?.offers ?? [])]) {
+        const sku = ['string', 'number'].includes(typeof node?.sku) ? toAsciiDigits(node.sku).trim() : '';
+        if (/^\d{12,14}$/.test(sku) && validGtin(sku)) return sku;
+      }
+    }
+    return null;
+  }
+
+  // Shopify themes rarely put the barcode in JSON-LD, but every Shopify store
+  // serves the product as JSON at /products/<handle>.js with a barcode per
+  // variant. Async, so the popup awaits window.__copiedProductReady.
+  async function shopifyBarcode() {
+    const isShopify  = document.querySelector('link[href*="cdn.shopify.com"], script[src*="cdn.shopify.com"], meta[name="shopify-digital-wallet"]');
+    const handlePath = location.pathname.match(/^(.*\/products\/[^/]+)/)?.[1];
+    if (!isShopify || !handlePath) return null;
+    try {
+      const res = await fetch(`${handlePath}.js`, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return null;
+      const { variants = [] } = await res.json();
+      // The variant in the URL (?variant=…) is the one on screen; otherwise
+      // the first one in stock.
+      const wanted = new URLSearchParams(location.search).get('variant');
+      const v = variants.find(x => String(x.id) === wanted) ?? variants.find(x => x.available) ?? variants[0];
+      return pickGtin(v?.barcode);
+    } catch { return null; }
+  }
+
   // ── Assemble ──────────────────────────────────────────────────────────────────
   const imgLimit = window.__copySettings?.imgLimit ?? 8;
   const title    = extractTitle();
 
   if (!title || title.length < 2) {
     window.__copiedProduct = null;
+    window.__copiedProductReady = null;
     console.warn('[ProductCopier] No title found — may not be a product page');
     return;
   }
@@ -643,13 +838,22 @@
     title,
     description : extractDescription(),
     images      : extractImages(imgLimit),
+    price       : extractPrice(),
+    barcode     : extractBarcode(),
     sourceUrl   : location.href,
     extractedAt : new Date().toISOString(),
   };
 
-  console.info(
-    `[ProductCopier] ✅ "${title}" — ` +
-    `${window.__copiedProduct.images.length} images, ` +
-    `${window.__copiedProduct.description.length} desc chars`
-  );
+  const product = window.__copiedProduct;
+  window.__copiedProductReady = (product.barcode ? Promise.resolve(null) : shopifyBarcode())
+    .then(code => {
+      if (code) product.barcode = code;
+      console.info(
+        `[ProductCopier] ✅ "${title}" — ` +
+        `${product.images.length} images, ` +
+        `${product.description.length} desc chars, ` +
+        `price ${product.price ? `${product.price.amount} ${product.price.currency ?? '?'}` : '—'}, ` +
+        `barcode ${product.barcode ?? '—'}`
+      );
+    });
 })();

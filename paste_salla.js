@@ -3,19 +3,21 @@
 // Must be entirely self-contained — no references to popup scope.
 //
 // Salla's form uses Stencil.js custom web components:
-//   <s-input>    — product title   (shadow DOM wraps a native <input>)
+//   <s-input>    — title, price, barcode (shadow DOM wraps a native <input>)
 //   <s-editor>   — description     (Quill editor in normal DOM, not shadow)
 //   <s-uploader> — images          (shadow DOM contains the file <input>)
 //
 // Standard DOM selectors like input[placeholder="..."] do NOT work here.
 // Each component requires a specific technique documented inline.
 
+// extras — { price, barcode } strings from the source page; either may be
+//          null, and a missing one is skipped without failing the paste.
 // eslint-disable-next-line no-unused-vars -- called by popup.js via chrome.scripting.executeScript
-function pasteIntoSalla(titleText, descHtml, imagesBase64) {
+function pasteIntoSalla(titleText, descHtml, imagesBase64, extras) {
   'use strict';
 
   const log   = [];
-  let titleOk = false, descOk = false, imagesOk = false;
+  let titleOk = false, descOk = false, imagesOk = false, priceOk = false, barcodeOk = false;
 
   // ── Helper: trigger reactivity on a Stencil component ────────────────────────
   // Stencil components intercept .value via their prototype's property descriptor.
@@ -50,6 +52,19 @@ function pasteIntoSalla(titleText, descHtml, imagesBase64) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  // Fill an <s-input>: the Stencil path, plus (belt-and-suspenders) the native
+  // input inside its shadow DOM in case Stencil's reactive path misses it.
+  function fillSInput(sInput, value) {
+    setStencilValue(sInput, value);
+    const inner = sInput.shadowRoot?.querySelector('input');
+    if (inner) {
+      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      nativeSetter ? nativeSetter.call(inner, value) : (inner.value = value);
+      inner.dispatchEvent(new Event('input',  { bubbles: true }));
+      inner.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
   // ── 1. TITLE ─────────────────────────────────────────────────────────────────
   try {
     // Prefer the product-name field; fall back to any s-input on the page.
@@ -58,18 +73,7 @@ function pasteIntoSalla(titleText, descHtml, imagesBase64) {
                 ?? document.querySelector('s-input');
 
     if (sInput) {
-      setStencilValue(sInput, titleText);
-
-      // Belt-and-suspenders: also write directly to the native input inside
-      // shadow DOM, in case Stencil's reactive path misses it.
-      const inner = sInput.shadowRoot?.querySelector('input');
-      if (inner) {
-        const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        nativeSetter ? nativeSetter.call(inner, titleText) : (inner.value = titleText);
-        inner.dispatchEvent(new Event('input',  { bubbles: true }));
-        inner.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-
+      fillSInput(sInput, titleText);
       titleOk = true;
       log.push('✅ العنوان: تم');
     } else {
@@ -207,15 +211,35 @@ function pasteIntoSalla(titleText, descHtml, imagesBase64) {
     }
   } catch (e) { log.push(`❌ الصور: ${e.message}`); }
 
+  // ── 4. PRICE + BARCODE ───────────────────────────────────────────────────────
+  // Both are plain <s-input>s. The price field has id/name "price"; the
+  // barcode field has no id or name, only its placeholder «أدخل الباركود».
+  // Salla also has a separate GTIN field (id="gtin") that we leave alone.
+  const fillOptional = (label, value, selector) => {
+    try {
+      if (!value) { log.push(`ℹ️ ${label}: غير موجود في صفحة المصدر`); return false; }
+      const sInput = document.querySelector(selector);
+      if (!sInput) { log.push(`⚠️ لم يُعثر على حقل ${label} في سلة`); return false; }
+      fillSInput(sInput, String(value));
+      log.push(`✅ ${label}: ${value}`);
+      return true;
+    } catch (e) { log.push(`❌ ${label}: ${e.message}`); return false; }
+  };
+  priceOk   = fillOptional('السعر',   extras?.price,   's-input#price, s-input[name="price"]');
+  barcodeOk = fillOptional('الباركود', extras?.barcode, 's-input[placeholder*="الباركود"]');
+
   return {
     // Why include imagesOk? Previously we returned success=true even when
     // image upload failed, which caused the popup to flash a green ✅ while
     // silently dropping all product photos. imagesOk defaults to true when
     // no images were provided, so a text-only paste still passes.
+    // Price and barcode are optional extras and don't affect success.
     success  : titleOk && descOk && imagesOk,
     titleOk,
     descOk,
     imagesOk,
+    priceOk,
+    barcodeOk,
     message  : log.join('\n'),
   };
 }

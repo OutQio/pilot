@@ -18,6 +18,17 @@ const imgLimitVal      = document.getElementById('maxImgVal');
 const btnSaveSettings  = document.getElementById('btnSaveSettings');
 const settingsStatus   = document.getElementById('settingsStatus');
 
+// Pilot Hub
+const hubUrlInput      = document.getElementById('hubUrl');
+const hubKeyInput      = document.getElementById('hubKey');
+const toggleHubEye     = document.getElementById('toggleHubEye');
+const btnSaveHub       = document.getElementById('btnSaveHub');
+const btnTestHub       = document.getElementById('btnTestHub');
+const hubStatus        = document.getElementById('hubStatus');
+
+// Keep in sync with UPSCALE.defaultHubUrl in background.js.
+const DEFAULT_HUB_URL  = 'https://pilot.ranin.dpdns.org';
+
 // Rewrite rules
 const enableRewrite    = document.getElementById('enableRewrite');
 const rewriteFields    = document.getElementById('rewriteFields');
@@ -45,10 +56,12 @@ enableRewrite.addEventListener('change', applyRewriteToggle);
 
 // ── Load saved values ─────────────────────────────────────────────────────────
 async function init() {
-  const { geminiKey, settings, rewriteRules } =
-    await chrome.storage.local.get(['geminiKey', 'settings', 'rewriteRules']);
+  const { geminiKey, settings, rewriteRules, hub } =
+    await chrome.storage.local.get(['geminiKey', 'settings', 'rewriteRules', 'hub']);
 
   if (geminiKey) apiKeyInput.value = geminiKey;
+  hubUrlInput.value = hub?.url || DEFAULT_HUB_URL;
+  if (hub?.key) hubKeyInput.value = hub.key;
 
   const s = settings ?? {};
   embedDescCheck.checked = s.embedDescImages !== false;
@@ -122,6 +135,54 @@ btnTest.addEventListener('click', async () => {
     showStatus(apiStatus, `❌ خطأ في الاتصال: ${e.message}`, 'error');
   } finally {
     btnTest.disabled = false;
+  }
+});
+
+// ── Pilot Hub: save + test ────────────────────────────────────────────────────
+toggleHubEye.addEventListener('click', () => {
+  hubKeyInput.type = hubKeyInput.type === 'password' ? 'text' : 'password';
+});
+
+function readHubInputs() {
+  const url = (hubUrlInput.value.trim() || DEFAULT_HUB_URL).replace(/\/+$/, '');
+  return { url, key: hubKeyInput.value.trim() };
+}
+
+btnSaveHub.addEventListener('click', async () => {
+  const hub = readHubInputs();
+  if (!/^https?:\/\//.test(hub.url)) return showStatus(hubStatus, '⚠️ العنوان يجب أن يبدأ بـ https://', 'error');
+  if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
+  await chrome.storage.local.set({ hub });
+  showStatus(hubStatus, '✅ تم الحفظ! فعّل «تكبير الصور» من نافذة الإضافة.', 'success');
+});
+
+// Like the Gemini test, a successful test also saves, so one click is enough.
+btnTestHub.addEventListener('click', async () => {
+  const hub = readHubInputs();
+  if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
+  showStatus(hubStatus, '⏳ جاري الاتصال بالآي ماك...', 'info', 20_000);
+  btnTestHub.disabled = true;
+  try {
+    const resp = await fetch(`${hub.url}/health`, {
+      headers : { 'x-pilot-key': hub.key },
+      cache   : 'no-store',
+      signal  : AbortSignal.timeout(15_000),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok || body.status !== 'ok') {
+      showStatus(hubStatus, `❌ الآي ماك لم يستجب (HTTP ${resp.status}). تأكد أنه يعمل ومتصل بالإنترنت.`, 'error', 8000);
+    } else if (!body.keyValid) {
+      showStatus(hubStatus, '❌ مفتاح الفريق غير صحيح.', 'error', 8000);
+    } else if (!body.upscayl) {
+      showStatus(hubStatus, '⚠️ الاتصال يعمل لكن Upscayl غير مثبت على الآي ماك.', 'error', 8000);
+    } else {
+      await chrome.storage.local.set({ hub });
+      showStatus(hubStatus, `✅ متصل! Pilot Hub ${body.version} جاهز. تم الحفظ.`, 'success', 6000);
+    }
+  } catch (e) {
+    showStatus(hubStatus, `❌ تعذّر الاتصال: ${e.name === 'TimeoutError' ? 'انتهت المهلة' : e.message}`, 'error', 8000);
+  } finally {
+    btnTestHub.disabled = false;
   }
 });
 

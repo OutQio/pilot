@@ -1,8 +1,9 @@
 // ESLint flat config for the Product Copier extension.
-// One repo, three different runtime contexts:
+// One repo, four different runtime contexts:
 //   1. background.js                      → MV3 service worker (no DOM, has fetch + chrome.*)
 //   2. content_copy.js / paste_salla.js   → content scripts (have DOM + page globals)
 //   3. popup.js / options.js              → extension pages (DOM + chrome.*)
+//   4. hub/*.mjs                          → Node server on the iMac (Pilot Hub)
 // Each gets its own globals override below.
 
 import globals from 'globals';
@@ -31,6 +32,7 @@ export default [
       'icons/',
       '*.zip',
       '.claude/',
+      'brand/',            // logo generator — Node script, not extension code
     ],
   },
 
@@ -67,6 +69,17 @@ export default [
         // ESLint as a "global" so the no-undef check passes.
         pasteIntoSalla : 'writable',
       },
+    },
+    rules: sharedRules,
+  },
+
+  // ── Pilot Hub — Node server that runs on the iMac, not in Chrome
+  {
+    files: ['hub/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion : 'latest',
+      sourceType  : 'module',
+      globals     : { ...globals.node },
     },
     rules: sharedRules,
   },

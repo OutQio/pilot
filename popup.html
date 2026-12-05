@@ -2,18 +2,26 @@
 <html dir="rtl" lang="ar">
 <head>
   <meta charset="UTF-8"/>
-  <title>Product Copier → Salla</title>
+  <title>Pilot</title>
   <link rel="stylesheet" href="popup.css"/>
 </head>
 <body>
 
 <div class="header">
   <div class="header-left">
-    <h1>🛍️ Product Copier → Salla</h1>
-    <p>انسخ من أي متجر والصق في سلة</p>
+    <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true">
+      <rect width="512" height="512" rx="116" fill="#111111"/>
+      <path d="M376 136 L136 240 L240 272 L272 376 Z" fill="#C9EF35" stroke="#C9EF35" stroke-width="44" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>بيلوت <span class="latin">pilot</span></h1>
+      <p>من أي متجر إلى سلة</p>
+    </div>
   </div>
   <div class="header-right">
-    <button class="icon-btn" id="btnSettings" title="الإعدادات">⚙️</button>
+    <button class="icon-btn" id="btnSettings" title="الإعدادات" aria-label="الإعدادات">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+    </button>
   </div>
 </div>
 
@@ -22,7 +30,7 @@
   <!-- STEP 1: COPY -->
   <div class="card">
     <div class="card-header">
-      <span class="card-title">الخطوة ١ — نسخ المنتج</span>
+      <span class="card-title">١ — انسخ المنتج</span>
       <span class="step-badge">COPY</span>
     </div>
     <button id="btnCopy" class="btn btn-copy">
@@ -46,7 +54,7 @@
   <!-- STEP 2: PASTE -->
   <div class="card">
     <div class="card-header">
-      <span class="card-title">الخطوة ٢ — لصق في سلة</span>
+      <span class="card-title">٢ — الصق في سلة</span>
       <span class="step-badge">PASTE</span>
     </div>
     <p class="salla-hint">
@@ -55,13 +63,38 @@
     <label class="rewrite-row" id="rewriteRow" title="تفعيل/إيقاف إعادة كتابة العنوان والوصف بأسلوب متجرك قبل اللصق">
       <span class="rewrite-label">
         <span class="ai-badge">AI</span>
-        ✍️ إعادة كتابة بأسلوب متجرك
+        إعادة كتابة بأسلوب متجرك
       </span>
       <span class="ai-toggle">
         <input type="checkbox" id="rewriteToggle"/>
         <span class="ai-slider"></span>
       </span>
     </label>
+
+    <div class="upscale-box" id="upscaleBox">
+      <label class="rewrite-row upscale-row" id="upscaleRow" title="تكبير الصور الصغيرة بدقة أعلى على الآي ماك (Upscayl) قبل اللصق">
+        <span class="rewrite-label">
+          <span class="ai-badge ai-badge-new">جديد</span>
+          تكبير الصور بدقة أعلى
+        </span>
+        <span class="ai-toggle">
+          <input type="checkbox" id="upscaleToggle"/>
+          <span class="ai-slider"></span>
+        </span>
+      </label>
+      <div class="upscale-opts" id="upscaleOpts" hidden>
+        <div class="seg" role="radiogroup" aria-label="أي الصور">
+          <input type="radio" name="upMode" id="upModeSmall" value="small" checked/><label for="upModeSmall">الصغيرة فقط</label>
+          <input type="radio" name="upMode" id="upModeAll" value="all"/><label for="upModeAll">كل الصور</label>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="الجودة">
+          <input type="radio" name="upQuality" id="upQFast" value="fast" checked/><label for="upQFast">سريع</label>
+          <input type="radio" name="upQuality" id="upQBest" value="best"/><label for="upQBest">أعلى جودة</label>
+        </div>
+        <p class="upscale-hint">يتم على الآي ماك عبر Upscayl، من ٢ إلى ٢٠ ثانية للصورة. أبقِ النافذة مفتوحة حتى ينتهي.</p>
+      </div>
+    </div>
+
     <button id="btnPaste" class="btn btn-paste" disabled>
       <span id="pasteSpinner" class="spinner" aria-hidden="true"></span>
       <span id="pasteIcon">✅</span>
@@ -81,7 +114,7 @@
 
 </div>
 
-<footer class="footer">Product Copier for Salla v5.3</footer>
+<footer class="footer" id="footerVersion">pilot</footer>
 
 <script src="popup.js"></script>
 </body>

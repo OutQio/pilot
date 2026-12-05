@@ -11,12 +11,15 @@ summary of what to know before touching code.
 
 ## What this is
 
-Chrome MV3 extension `Product Copier → Salla (AI)`. Scrapes a product from any
+Chrome MV3 extension **Pilot · بيلوت** (renamed from `Product Copier → Salla (AI)`
+in 5.5.0; log prefixes still say `[ProductCopier]`). Scrapes a product from any
 e-commerce page → optionally rewrites the title + description in Arabic via
 Gemini → pastes into Salla's `Add Product` form (handles Stencil custom
 elements, Quill editor, FilePond uploader). Cover image is auto-formatted to
 the store's brand template (square, white, centred, WebP); gallery images
-keep their original framing but are also re-encoded as WebP.
+keep their original framing but are also re-encoded as WebP. Optionally,
+small photos are first upscaled by the **Pilot Hub** (`hub/`), a Node server
+on the iMac that runs Upscayl.
 
 ---
 
@@ -26,11 +29,14 @@ keep their original framing but are also re-encoded as WebP.
 |---|---|
 | `manifest.json` | MV3 manifest; **`version` is the source of truth — bump when you ship** |
 | `background.js` | Service worker. Message router (`fetchImages`, `aiExtract`, `aiRewrite`, `fetchDescriptionImages`), Gemini calls, image normaliser + WebP re-encoder (OffscreenCanvas), tolerant Gemini JSON parser. |
-| `content_copy.js` | In-page DOM scraper, runs on the source product page. Has site-specific paths for Salla, Shopify, WooCommerce, Magento, BigCommerce, Amazon (incl. amazon.sa via `#imageBlock` whole-HTML scan + thumbnail-ID synthesis), eBay, plus a generic 5-layer fallback chain. |
-| `paste_salla.js` | In-page Salla form filler. Three custom elements to handle: `<s-input>` (Stencil descriptor walk), `<s-editor>` (Quill via `ClipboardEvent`), `<s-uploader>` (shadow-DOM pierce + DataTransfer). |
+| `content_copy.js` | In-page DOM scraper, runs on the source product page. Outputs title, description, images, `price` (`{ amount, currency }`) and `barcode` (check-digit-validated GTIN). Has site-specific paths for Salla, Shopify, WooCommerce, Magento, BigCommerce, Amazon (incl. amazon.sa via `#imageBlock` whole-HTML scan + thumbnail-ID synthesis), eBay, plus a generic 5-layer fallback chain. |
+| `paste_salla.js` | In-page Salla form filler. Three custom elements to handle: `<s-input>` (Stencil descriptor walk — title, `#price`, and the barcode field found by its «الباركود» placeholder), `<s-editor>` (Quill via `ClipboardEvent`), `<s-uploader>` (shadow-DOM pierce + DataTransfer). |
 | `popup.{html,js,css}` | Popup UI. Step 1 COPY (DOM only) + Step 2 PASTE (with optional rewrite toggle). |
 | `options.{html,js,css}` | Settings page. Gemini key, rewrite rules + examples, performance toggles. |
-| `icons/` | 48 + 128 px PNGs for the toolbar / chrome://extensions card. |
+| `icons/` | 16/32/48/128 px PNGs, generated from `brand/` — don't hand-edit. |
+| `fonts/` | Bundled Alexandria woff2 (Arabic + Latin subsets) + its OFL licence. Used by popup + options. |
+| `brand/` | Pilot identity: `BRAND.md`, logo SVG/PNGs, icon PNGs, and `source/build-brand.mjs` that regenerates them. Not loaded by the extension. |
+| `hub/` | **Pilot Hub** — `server.mjs` (zero-dep Node upscale server for the iMac), `keepalive.sh` (pilot's crontab), `deploy.sh` (run from the Mac), `README.md` (ops + rules for the shared iMac). |
 | `CHANGELOG.md` | Version-by-version changes. |
 | `README.md` | User-facing landing page (install + usage + worked rewrite example + live-tested sites). |
 | `CONTRIBUTING.md` | Branching, commits, version-bump, pre-merge checks. |
@@ -76,6 +82,18 @@ keep their original framing but are also re-encoded as WebP.
 10. **Output filenames are `product-N.<ext>`** where `<ext>` comes from
     `mimeToExt(mimeType)`. Salla's uploader doesn't validate extensions
     strictly, but consistency matters for the data-entry team.
+11. **Upscaling happens BEFORE normalise / re-encode and never fails a paste.**
+    `maybeUpscale` in `background.js` returns the original image on any error.
+    Hub requests go one at a time through `viaHub` — a request queued behind
+    others on the hub can exceed Cloudflare's 100 s limit (524).
+12. **The team key goes in the `x-pilot-key` header**, stored at
+    `chrome.storage.local.hub = { url, key }`. Never in a URL, never logged.
+    `UPSCALE.defaultHubUrl` (background.js) and `DEFAULT_HUB_URL` (options.js)
+    must match.
+13. **The iMac is Biteora's production server.** The hub runs as its own
+    macOS user `pilot`; never touch ali's PM2, Biteora's tunnel/config, or
+    Ranin, and never put Pilot under the biteora.com domain (it's
+    `pilot.ranin.dpdns.org`). Rules in `hub/README.md`.
 
 ---
 
@@ -175,6 +193,107 @@ done
 
 ---
 
+## Extending the tool — common vibe-coder builds
+
+The primary user is a **vibe coder**: technical literacy (terminal, git,
+Claude Code), but doesn't read or write JavaScript directly. They fork the
+repo and ask Claude to build new features on top. **You're the one writing
+the diff; they're directing the build.**
+
+Below is a map of the common extensions they'll ask for, with the file +
+constant + function each touches. Use this when a vibe coder says "add
+X" — don't ask "where does that go?", just go there.
+
+### Add support for a new e-commerce site
+- **Selectors:** `content_copy.js` → `TITLE_SELECTORS`,
+  `DESCRIPTION_SELECTORS`, `GALLERY_SELECTORS` (top of the file). Add
+  selectors that match the new site's HTML.
+- **Lazy-load attrs:** `LAZY_ATTRS` if the site uses unusual `data-*`
+  attributes for image URLs.
+- **Site-specific JS scan:** if image data lives in `<script>` tags or
+  HTML attributes (like Amazon), wrap a regex pass inside
+  `if (/<host-pattern>/.test(location.hostname))`. Look at the Amazon
+  block (around line 530) for the pattern.
+- **Dedup canonicalisation:** if the site serves the same image at
+  multiple hosts/sizes, extend `computeImageBase` with a host
+  normalisation rule and a size-suffix strip.
+- **Test:** open a product page, run the scraper, check
+  `window.__copiedProduct` has clean title + images + description.
+
+### Swap the AI model (e.g. Gemini → Claude / OpenAI / local)
+- **Constants:** `GEMINI_MODEL` in **both** `background.js` AND
+  `options.js`. The comment above each marks them as paired. Both must
+  change.
+- **Endpoint URL:** `GEMINI_ENDPOINT` in `background.js` (and the same
+  pattern for `options.js`'s test endpoint).
+- **Auth header:** currently `x-goog-api-key`. For Anthropic that's
+  `x-api-key` + `anthropic-version`. For OpenAI, `Authorization: Bearer
+  …`.
+- **Generation config:** Gemini-specific `thinkingConfig` and
+  `responseMimeType` need replacing with the equivalent on the new
+  provider. For Claude that's `system: "Output a single JSON object,
+  nothing else"` + temperature; for OpenAI it's
+  `response_format: { type: "json_object" }`.
+- **JSON parsing:** `parseGeminiJson` is tolerant by design (3-strategy
+  fallback). Keep it; it works for any provider's quirks.
+- **Test endpoint** in `options.js` `btnTest` handler — must hit the
+  same provider so the "Test Key" button actually validates.
+
+### Reshape the brand image template
+- All knobs: `IMAGE_NORMALIZE_DEFAULTS` at the top of `background.js`.
+  `size`, `paddingPct`, `bg`, `format`, `quality`, `bgThreshold`,
+  `alphaThreshold`. Tweak in place.
+- Gallery dim cap: `REENCODE_MAX_DIM` constant near `reencodeAsWebP`.
+- Cover-only vs all-images: the `normalize && (i + j) === 0` check in
+  `fetchImagesBatched` enforces "first image only". Drop the
+  `(i + j) === 0` condition to apply to all.
+
+### Tune the rewrite prompt or rules
+- **Prompt scaffolding:** `buildRewriteOnlyPrompt` in `background.js`.
+  This is what gets sent to Gemini at paste time.
+- **Saved rules:** `chrome.storage.local.rewriteRules` —
+  `{ enabled, titleRules, descRules, examples }`. The Options page
+  writes these; popup reads them.
+- **Voice / tone changes:** ask the user to update the rules text in
+  Options, not the code. The prompt scaffolding stays generic.
+
+### Add a new popup feature
+- **UI:** `popup.html` — add the markup. Match the existing card pattern.
+- **Wiring:** `popup.js` — read the new element, attach a listener.
+- **Persistence:** `chrome.storage.local.settings.<your-key>` for
+  remembered values.
+- **Background work:** if the feature needs SW-side processing, add a
+  new `case 'yourAction':` to the message router in `background.js`,
+  paired with a `chrome.runtime.sendMessage({ action: 'yourAction', ... })`
+  call from the popup.
+
+### Add a new option toggle / setting
+- `options.html` — add the input element.
+- `options.js` — add the DOM ref at the top, read it in `init()`, write
+  it in `btnSaveSettings`'s click handler under
+  `chrome.storage.local.settings`.
+- Read it from `popup.js` or `background.js` where the behaviour gates.
+
+### Add CSV / bulk import
+- New popup tab or modal in `popup.html`.
+- Parse client-side in `popup.js` — Papaparse or a hand-rolled CSV
+  reader. Store the URL list in `chrome.storage.local.bulkQueue`.
+- Loop in `popup.js`: for each URL, programmatically navigate the
+  active tab → wait for load → run `extractWithDOM` → save → continue.
+  `chrome.tabs.update({ url })` + `chrome.tabs.onUpdated` for the wait.
+
+### Add a destination other than Salla (Shopify Admin API, WooCommerce REST, etc.)
+- New file `paste_<destination>.js` — same shape as `paste_salla.js`,
+  selector-driven for that platform's admin UI. OR a server-side push
+  via the destination's API.
+- `popup.js`: replace the hardcoded `isSallaTab` guard with a
+  pluggable destination resolver. Add a destination dropdown to the
+  popup.
+- Manifest: `host_permissions` already covers `<all_urls>`, no change
+  needed unless you want to scope down.
+
+---
+
 ## End-user playbook — when the user says X, do Y
 
 This repo's primary users are **non-technical store owners** who'll paste
@@ -192,28 +311,35 @@ described in the slash command's body manually.)
 
 | User says (paraphrased) | What to do |
 |---|---|
-| "Set me up" / "Help me install this" / "I just downloaded this, now what?" | Run **`/setup`** (Claude Code) or follow `.claude/commands/setup.md` step-by-step (Claude.ai). 6 steps, ask for confirmation between each. |
+| "Build &lt;feature&gt;" / "Add &lt;capability&gt;" / "Extend it to do X" | Run **`/extend &lt;feature&gt;`** (Claude Code) or follow `.claude/commands/extend.md` (Claude.ai). **Plan-first** flow: restate scope, get approval, read existing code, plan file-by-file changes, implement small, run `npm run check`, bump version, update CHANGELOG, ship via PR. Reference § "Extending the tool" above for the file/line pointers. |
 | "Make this work for my store at &lt;url&gt;" / "Configure rules for my brand" / "Write the rewrite rules for my products" | Run **`/configure-store &lt;url&gt;`** (Claude Code) or follow `.claude/commands/configure-store.md` (Claude.ai). Visit the URL with a browser tool, sample 3-5 products, derive title + description rules, generate 2-3 examples in their actual voice, give them paste-ready blocks. |
+| "Set me up" / "Help me install this" / "I just downloaded this, now what?" | Run **`/setup`** (Claude Code) or follow `.claude/commands/setup.md` step-by-step (Claude.ai). 6 steps, ask for confirmation between each. |
 | "Test it on this product: &lt;url&gt;" / "Try this product to make sure it works" | Run **`/test-on &lt;url&gt;`** (Claude Code) or `.claude/commands/test-on.md` (Claude.ai). 6-step manual smoke test through Copy + Paste. |
 | "Something's wrong" / "It doesn't work" / "I'm getting an error" | Run **`/troubleshoot &lt;symptom&gt;`** (Claude Code) or `.claude/commands/troubleshoot.md`. Triage: check version is current → match symptom to the known list → request diagnostics if no match. |
-| "Cut a release" / "Push a new version" / "Ship this change" | Run **`/release &lt;patch\|minor\|major&gt;`** (Claude Code only — has side effects). Bump version in three places, update CHANGELOG, run `npm run check`, commit, push, PR, wait for CI green, merge. |
-| "Show me what's new" / "What changed lately?" | Read `CHANGELOG.md` and summarise the latest 1-2 entries in plain English. |
-| "How does the rewrite work?" / "What does this tool do?" | Read `README.md` § "Live-tested platforms" + § "Configure for your store". Summarise without jargon. Don't recite version history at them. |
+| "Ship this" / "Push a new version" / "Cut a release" | Run **`/release &lt;patch\|minor\|major&gt;`** (Claude Code — side effects). Bump version in three places, update CHANGELOG, run `npm run check`, commit, push, PR, wait for CI green, merge. |
+| "Show me what's new" / "What changed lately?" | Read `CHANGELOG.md` and summarise the latest 1-2 entries. |
+| "How does X work in this codebase?" | Read `CLAUDE.md` § "File map" + § "Invariants" + § "Extending the tool". Summarise the relevant section. Don't dump the whole source file at them. |
 
 ### Critical phrasing rules
-1. **Never assume technical context.** "Open chrome://extensions" → spell
-   out "open a new Chrome tab and type `chrome://extensions` in the
-   address bar". "Reload the extension" → "click the 🔄 icon on the
-   extension's card on that page".
-2. **One question at a time.** If you need three confirmations, ask them
-   in three turns, not one numbered list.
-3. **Always confirm before destructive actions.** Pushing to GitHub,
-   editing their saved options, removing/re-adding the extension — pause
-   and confirm.
-4. **Show them what success looks like.** "After you click Test, you
-   should see a green message saying `✅ مفتاح Gemini يعمل! تم الحفظ.`"
-   — describe the expected outcome so they know how to verify.
-5. **Tell them what NOT to share with you.** Their Gemini API key in
+1. **Vibe coders are technical, not programmers.** They know what a
+   terminal, a git remote, and a PR are. They do NOT read JavaScript or
+   debug stack traces. So: skip the "open Chrome and type
+   `chrome://extensions` in the address bar" hand-holding for setup
+   steps they've done a hundred times. DO explain what's happening when
+   you edit code on their behalf — but at the level of "I'm changing
+   the cover-image padding from 15% to 8% in `IMAGE_NORMALIZE_DEFAULTS`",
+   not at the level of "I'm changing the value of property `paddingPct`
+   on the const object frozen at line 38".
+2. **Plan before you build.** When the request is "add X feature", show
+   the file-by-file plan FIRST. Wait for approval. Then write the diff.
+   Don't surprise them with a 500-line PR.
+3. **One question at a time** when blocking on user input.
+4. **Always confirm before destructive actions** that go past local
+   files: pushing, opening PRs, merging, removing the extension,
+   editing their saved options.
+5. **Show them what success looks like** for each verification step.
+   Describe the expected outcome.
+6. **Tell them what NOT to share with you.** Their Gemini API key in
    particular. They paste it into the extension, never into chat.
 
 ---
@@ -285,6 +411,9 @@ history, do it again unless asked otherwise:
   `chrome.storage.local.geminiKey` and only sent over the wire as the
   `x-goog-api-key` header. **Never hardcode it. Never log it. Never put it
   in tests, prompts, or commit messages.**
+- The Pilot Hub team key (`PILOT_KEY`). It lives in `/Users/pilot/pilot/.env`
+  on the iMac and in `.env.hub` on the admin's Mac (git-ignored via `.env.*`).
+  Same rules as the Gemini key.
 - `.claude/` directory holds Claude Code's per-machine worktree state.
   Already in `.gitignore`. Never `git add` it.
 
