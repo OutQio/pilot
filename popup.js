@@ -403,6 +403,10 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
     const embedDescImgs  = settings?.embedDescImages !== false;
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!canReadPage(tab)) {
+      setStatus(copyStatus, UNREADABLE_PAGE_MSG, 'error');
+      return;
+    }
 
     const productData = await extractWithDOM(tab, imgLimit);
 
@@ -447,12 +451,32 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
 
   } catch (err) {
     console.error('[Copy]', err);
-    setStatus(copyStatus, `❌ خطأ: ${err.message}`, 'error');
+    // Chrome's own wording when it refuses a page ("Cannot access contents
+    // of the page…", "…cannot be scripted") means nothing to the team.
+    const refused = /cannot access|cannot be scripted|must request permission/i.test(err.message);
+    setStatus(copyStatus, refused ? UNREADABLE_PAGE_MSG : `❌ خطأ: ${err.message}`, 'error');
   } finally {
     copyBtn.idle('نسخ من هذه الصفحة');
     setTimeout(() => copyBar.hide(), 1500);
   }
 });
+
+// Why check the tab before copying? The side panel stays open while the user
+// moves between tabs, so Copy is easily pressed on a page Chrome never lets
+// an extension read: its own pages (chrome://extensions, the new tab page),
+// the Web Store, other extensions. Chrome then throws a raw English error.
+// Such tabs also come back without a url: the url is only exposed for sites
+// Pilot's host permission covers.
+const UNREADABLE_PAGE_MSG =
+  '❌ لا يستطيع Pilot قراءة هذه الصفحة.\n' +
+  'افتح صفحة المنتج في المتجر ثم اضغط نسخ (صفحات Chrome الداخلية ومتجر الإضافات لا يمكن قراءتها).\n' +
+  'إذا كانت صفحة منتج عادية: من chrome://extensions ← Pilot ← التفاصيل ← الوصول إلى المواقع، اختر «في كل المواقع».';
+
+function canReadPage(tab) {
+  const url = tab?.url ?? '';
+  if (!/^https?:\/\//i.test(url)) return false;
+  return !/^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/i.test(url);
+}
 
 // ── DOM extraction path ───────────────────────────────────────────────────────
 async function extractWithDOM(tab, imgLimit) {

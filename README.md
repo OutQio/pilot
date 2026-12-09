@@ -11,7 +11,7 @@ and optional photo upscaling with Upscayl on your own Mac (the Pilot Hub).
 > any team running a Salla store can fork, adapt the rewrite rules + image
 > template to their own brand, and ship their own.
 
-**Current version:** 5.8.0 · **Manifest:** MV3 · **Min Chrome:** 116
+**Current version:** 5.8.1 · **Manifest:** MV3 · **Min Chrome:** 116
 
 ---
 
@@ -150,7 +150,7 @@ Then any of:
    ```
 2. Open `chrome://extensions` → toggle **Developer mode** ON
 3. Click **Load unpacked** → select the cloned folder
-4. Verify version says **5.8.0** under the extension name
+4. Verify version says **5.8.1** under the extension name
 5. Click the extension icon to open the Pilot side panel → **⚙️** → paste a Gemini API key from
    [Google AI Studio](https://aistudio.google.com/app/apikey) → click **اختبار**
    to confirm

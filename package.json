@@ -1,6 +1,6 @@
 {
   "name": "product-copier-salla",
-  "version": "5.8.0",
+  "version": "5.8.1",
   "private": true,
   "type": "module",
   "description": "Chrome MV3 extension that copies products from any e-commerce page into a Salla store, with optional Gemini-powered Arabic rewriting and brand-template image normalisation.",

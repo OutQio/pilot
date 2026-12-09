@@ -11,6 +11,16 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.8.1] — 2026-12-10
+
+### Fixed
+- **Copy on a page Chrome won't let extensions read** (`chrome://extensions`,
+  the new tab page, the Web Store, other extensions) showed Chrome's raw
+  «Cannot access contents of the page» error. Since the side panel stays open
+  across tabs, this was easy to hit. Copy now checks the tab first and says
+  in Arabic to open the product page, plus how to allow Pilot on all sites if
+  a normal store page is refused.
+
 ## [5.8.0] — 2026-12-06
 
 ### Added

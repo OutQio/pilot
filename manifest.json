@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Pilot · بيلوت — من أي متجر إلى سلة",
   "short_name": "Pilot",
-  "version": "5.8.0",
+  "version": "5.8.1",
   "description": "انسخ المنتج من أي متجر والصقه في سلة، مع إعادة كتابة بالذكاء الاصطناعي وتكبير الصور",
   "minimum_chrome_version": "116",
   "icons": {
