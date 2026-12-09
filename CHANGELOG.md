@@ -11,6 +11,100 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.8.0] — 2026-12-06
+
+### Added
+- **Paste fills the fields Salla's product quality score counts.** Salla rates
+  every product 0–100 (the «الجودة» column in Products). Paste now also fills:
+  - SEO page title (≤ 70, dropping whole « - » parts before cutting a word),
+    SEO description (≤ 155, ending on a full sentence so Google doesn't show
+    one cut mid-way) and URL;
+  - subtitle and tags (3–5). An existing store tag with the same name is
+    reused; only a tag the store doesn't have yet is created, and it then
+    appears in the store's tag list;
+  - the model number (MPN), copied from the source page;
+  - the brand, copied from the source page and picked only when the store
+    already has a brand with that name (Pilot never creates one);
+  - a promo title, set once in Settings → performance (empty = skip, max 25).
+  With rewrite ON, Gemini writes the SEO fields, URL, subtitle and tags in the
+  same call. With it OFF, the SEO title and description come from the
+  product's own name and description text, and an English title gives the URL.
+- **ALT text on every pasted photo.** With rewrite ON, Gemini writes one per
+  photo from the product name and description (the cover names the product,
+  the rest each add a different feature). Without it, the product name is
+  used, numbered after the cover. Pilot sets it on each photo once Salla has
+  finished uploading (waits up to 45 s) and says if any were missed.
+- **Rewrite follows Salla's content guidance**: the name states the product
+  type plus brand / model / key spec (no internal codes); the description says
+  what it is, its main features, how it's used and who it's for, with
+  material, sizes and box contents when the source has them. The store's own
+  rules still take priority, and Gemini is told not to invent facts.
+- **The store's rewrite rules are built in** (`default_rules.js`): title rules,
+  description rules and the three examples come with Pilot, so rewrite works
+  as soon as a Gemini key is set. Rules saved in Settings replace them;
+  saving all three boxes empty brings the built-in ones back.
+- After Copy, the popup shows the brand and MPN, and warns when there are
+  fewer than 4 photos or no description (Salla deducts 12% for that).
+
+### Changed
+- **Pilot opens in Chrome's side panel instead of a popup.** Clicking the
+  toolbar icon opens it at the side of the window, and it stays open while you
+  move between the source store and Salla, so a long upscale no longer stops
+  when you click the page. It fills the panel's width, and when you save
+  Settings in another tab it picks them up without reopening. Needs Chrome 116
+  or newer (was 103).
+- The upscale switch's badge reads «HD» instead of «جديد», and the settings
+  button shows a gear instead of a sun-like icon.
+- Removed the quick-pick buttons (الكل / الغلاف / الصغيرة / لا شيء) above the
+  upscale thumbnails. Tap the photos themselves; which ones start ticked is
+  still set in Settings → Pilot Hub.
+- Only the cover photo starts ticked for upscaling (was: small ones only).
+  A choice already saved in Settings is kept.
+- Gemini rewrite output budget raised from 2048 to 3072 tokens for the extra
+  fields.
+
+### Fixed
+- **Rewrite no longer fails when Gemini is busy.** Pilot used
+  `gemini-3-flash-preview`, a preview that Google now lists as legacy and
+  gives no capacity guarantee, so even a paid key got «This model is
+  currently experiencing high demand» (HTTP 503). The main model is now the
+  stable `gemini-3.6-flash` (tested live with the store's rules), with the
+  preview kept as the backup. Every Gemini call retries once on a busy
+  answer (429 / 5xx) and moves to the backup after that, or straight away
+  when a model times out or has been removed (404). The paste message says
+  when the backup was used, and only if both fail does it say to try again
+  in a minute.
+
+## [5.7.0] — 2026-12-06
+
+### Added
+- **Pick which photos to upscale.** With «تكبير الصور بدقة أعلى» on, the popup
+  shows a thumbnail of every copied photo with its size; tap to choose exactly
+  which ones go to the iMac, or use the quick buttons الكل / الغلاف / الصغيرة /
+  لا شيء. Small photos (below the Settings limit) have a pink size label.
+- **Upscale settings** in Settings → Pilot Hub: amount (×2 / ×3 / ×4), max
+  size after upscaling (1000–2000 px), what counts as small, which photos start
+  ticked, and the default quality.
+- **File-size cap per photo** (Settings → performance, default 300 KB). Every
+  WebP Pilot hands to Salla — cover and gallery, upscaled or not — has its
+  quality stepped down (0.92 → 0.70 floor) until it fits, without resizing.
+
+### Changed
+- Upscaling is size-aware: the hub is asked for scale × the photo's longest
+  side, capped by the max-size setting, and a photo that wouldn't grow by at
+  least 20% is skipped instead of round-tripping to the iMac.
+- The popup no longer remembers quality / "small vs all" between pastes; it
+  starts from the upscale settings each time (on/off is still remembered).
+
+### Fixed
+- **Copy takes only the product's own photos.** On Salla stores an extra 500 px
+  copy of the cover (from the page's share preview) was added as the last
+  photo, because Salla gives each size a different file name; sizes are now
+  matched by the original upload name. The share-preview image is used only
+  when the page has no recognised gallery, and the whole-page scan no longer
+  runs when the gallery was found, so single-photo products stop picking up
+  the payment logo, brand logo and store logo.
+
 ## [5.6.0] — 2026-12-05
 
 ### Added

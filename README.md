@@ -11,7 +11,7 @@ and optional photo upscaling with Upscayl on your own Mac (the Pilot Hub).
 > any team running a Salla store can fork, adapt the rewrite rules + image
 > template to their own brand, and ship their own.
 
-**Current version:** 5.6.0 · **Manifest:** MV3 · **Min Chrome:** 103
+**Current version:** 5.8.0 · **Manifest:** MV3 · **Min Chrome:** 116
 
 ---
 
@@ -95,9 +95,9 @@ Then any of:
 
 ## What it does
 
-1. **Copy** — Scrape the title, description, product images, price and
-   barcode (GTIN / EAN / UPC) from any e-commerce page (DOM-only, instant, no
-   API call). Universal — battle-tested
+1. **Copy** — Scrape the title, description, product images, price,
+   barcode (GTIN / EAN / UPC), brand and model number (MPN) from any
+   e-commerce page (DOM-only, instant, no API call). Universal — battle-tested
    on Amazon (incl. amazon.sa), eBay, Allbirds (Shopify), Extra, Jarir,
    Carrefour KSA, Lulu Hypermarket, Hnak, Jomla, plus generic Salla / Shopify /
    WooCommerce / Magento / BigCommerce.
@@ -112,7 +112,16 @@ Then any of:
 
    The price and barcode go into Salla's **السعر** and **الباركود** fields
    exactly as the source shows them (no currency conversion). If the price
-   isn't in riyals, the popup warns you to check it before saving.
+   isn't in riyals, the panel warns you to check it before saving.
+
+   **Salla quality score.** Salla scores every product 0–100 (the «الجودة»
+   column in Products). Paste also fills the fields that score counts: SEO
+   page title, SEO description, URL, subtitle, tags, MPN, photo ALT text, the brand (only
+   when your store already has it) and an optional promo title from
+   Settings. With rewrite ON, Gemini writes them and follows Salla's
+   guidance for names and descriptions; with it OFF, the SEO title and
+   description come from the product's own name and text. After Copy, the
+   panel warns when there are fewer than 4 photos or no description.
 
 3. **Image normalisation** — The cover image is auto-cropped (white/transparent
    edges removed), centred on a 1000×1000 white canvas with 15% margin, and
@@ -121,11 +130,14 @@ Then any of:
    safety cap).
 
 4. **Upscaling (optional)** — Toggle **`تكبير الصور بدقة أعلى`** in step 2 and
-   small source photos are sent to the **Pilot Hub**, a tiny server on your Mac
-   that runs [Upscayl](https://github.com/upscayl/upscayl) on its GPU, before
-   step 3 runs. Pick "small only" (under 800 px) or "all", and fast or best
-   quality. If the hub can't be reached, the originals are used. Setup and
-   operations: [`hub/README.md`](./hub/README.md).
+   tap the photos you want sharper (the cover starts ticked; Settings can change that); they're sent
+   to the **Pilot Hub**, a tiny server on your Mac that runs
+   [Upscayl](https://github.com/upscayl/upscayl) on its GPU, before step 3
+   runs. Settings control the amount (×2–×4), the max size after upscaling,
+   what counts as small, and fast vs best quality. Photos that wouldn't grow
+   by 20% are skipped, and every saved WebP is kept under a per-photo size cap
+   (default 300 KB). If the hub can't be reached, the originals are used.
+   Setup and operations: [`hub/README.md`](./hub/README.md).
 
 ---
 
@@ -138,8 +150,8 @@ Then any of:
    ```
 2. Open `chrome://extensions` → toggle **Developer mode** ON
 3. Click **Load unpacked** → select the cloned folder
-4. Verify version says **5.6.0** under the extension name
-5. Click the extension icon → **Options (⚙️)** → paste a Gemini API key from
+4. Verify version says **5.8.0** under the extension name
+5. Click the extension icon to open the Pilot side panel → **⚙️** → paste a Gemini API key from
    [Google AI Studio](https://aistudio.google.com/app/apikey) → click **اختبار**
    to confirm
 
@@ -206,9 +218,9 @@ example textarea verbatim, and write the rules in plain Arabic above.
 | Step | Action |
 |---|---|
 | 1 | Open any product page (Amazon, eBay, supplier site, anything with a `<h1>` and `<img>`s) |
-| 2 | Click the extension icon → **`📋 نسخ من هذه الصفحة`** |
+| 2 | Click the extension icon — Pilot opens in Chrome's side panel and stays open as you switch tabs → **`📋 نسخ من هذه الصفحة`** |
 | 3 | Open `https://s.salla.sa/products/new` |
-| 4 | Click the extension icon → toggle **`✍️ إعادة كتابة`** as desired → **`✅ لصق البيانات في سلة`** |
+| 4 | In the same side panel, toggle **`✍️ إعادة كتابة`** as desired → **`✅ لصق البيانات في سلة`** |
 | 5 | Salla form is filled in; review + click Salla's own Save button |
 
 ---
@@ -249,9 +261,10 @@ originals over CDN-resized versions.
 
 - **Chrome Extension Manifest V3** — service worker, content scripts,
   declarative permissions
-- **Google Gemini API** — model `gemini-3-flash-preview` (fallback
-  `gemini-2.5-flash`), with `responseMimeType: "application/json"` for
-  structured output and `thinkingBudget: 0` to disable hidden chain-of-thought
+- **Google Gemini API** — model `gemini-3.6-flash` (stable; falls back to
+  `gemini-3-flash-preview` when busy or unavailable), with
+  `responseMimeType: "application/json"` for structured output and thinking
+  switched off (`thinkingLevel: "minimal"`)
 - **OffscreenCanvas + createImageBitmap** — service-worker-side image
   processing for the brand template
 - **Vanilla JS** — no build step, no bundler, no framework. Edit a `.js`

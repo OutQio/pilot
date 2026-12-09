@@ -20,7 +20,7 @@
   </div>
   <div class="header-right">
     <button class="icon-btn" id="btnSettings" title="الإعدادات" aria-label="الإعدادات">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
   </div>
 </div>
@@ -72,9 +72,9 @@
     </label>
 
     <div class="upscale-box" id="upscaleBox">
-      <label class="rewrite-row upscale-row" id="upscaleRow" title="تكبير الصور الصغيرة بدقة أعلى على الآي ماك (Upscayl) قبل اللصق">
+      <label class="rewrite-row upscale-row" id="upscaleRow" title="تكبير الصور بدقة أعلى على الآي ماك (Upscayl) قبل اللصق">
         <span class="rewrite-label">
-          <span class="ai-badge ai-badge-new">جديد</span>
+          <span class="ai-badge ai-badge-hd">HD</span>
           تكبير الصور بدقة أعلى
         </span>
         <span class="ai-toggle">
@@ -83,15 +83,14 @@
         </span>
       </label>
       <div class="upscale-opts" id="upscaleOpts" hidden>
-        <div class="seg" role="radiogroup" aria-label="أي الصور">
-          <input type="radio" name="upMode" id="upModeSmall" value="small" checked/><label for="upModeSmall">الصغيرة فقط</label>
-          <input type="radio" name="upMode" id="upModeAll" value="all"/><label for="upModeAll">كل الصور</label>
-        </div>
+        <div class="up-picks-head">اضغط الصور المراد تكبيرها</div>
+        <div class="up-thumbs" id="upThumbs"></div>
+        <p class="upscale-hint" id="upThumbsEmpty">انسخ منتجاً أولاً لتظهر صوره هنا.</p>
         <div class="seg" role="radiogroup" aria-label="الجودة">
           <input type="radio" name="upQuality" id="upQFast" value="fast" checked/><label for="upQFast">سريع</label>
           <input type="radio" name="upQuality" id="upQBest" value="best"/><label for="upQBest">أعلى جودة</label>
         </div>
-        <p class="upscale-hint">يتم على الآي ماك عبر Upscayl، من ٢ إلى ٢٠ ثانية للصورة. أبقِ النافذة مفتوحة حتى ينتهي.</p>
+        <p class="upscale-hint"><span id="upSummary"></span> يتم على الآي ماك عبر Upscayl، من ٢ إلى ٢٠ ثانية للصورة. أبقِ اللوحة مفتوحة حتى ينتهي.</p>
       </div>
     </div>
 
@@ -116,6 +115,7 @@
 
 <footer class="footer" id="footerVersion">pilot</footer>
 
+<script src="default_rules.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

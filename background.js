@@ -3,20 +3,48 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.6.0 (price + barcode copy; upscaling via the Pilot Hub)');
+console.info('[ProductCopier] background.js build 5.8.0 (Salla quality fields: SEO, URL, subtitle, tags)');
+
+// Why a side panel instead of a popup? A popup closes the moment the user
+// clicks the page, so it can't stay open while they move from the source
+// store to Salla, and a long upscale died with it. The side panel stays open
+// across tabs. Clicking the toolbar icon opens it; this is set on every
+// service-worker start because the behaviour isn't declared in the manifest.
+chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true })
+  .catch(e => console.warn('[ProductCopier] side panel behaviour:', e.message));
 
 // ── Single source of truth for the Gemini model ──────────────────────────────
 // Also referenced in options.js — keep both in sync if you change the model.
 //
-// Currently using gemini-3-flash-preview: warm latency (~380 ms) matches
-// 2.5-flash, output quality on Arabic rewriting is at least as good, and
-// it's the most modern Flash model in the v1beta catalogue. It is a PREVIEW
-// release — Google may retire/rename it without the same SLA as a stable
-// model. If reliability becomes an issue, swap to 'gemini-2.5-flash'
-// (stable since June 2025) by changing this single line. Both support
-// responseMimeType: "application/json" and the thinkingBudget toggle below.
-const GEMINI_MODEL    = 'gemini-3-flash-preview';
+// Why gemini-3.6-flash? It's a stable release, and stable models get the
+// capacity guarantee previews don't. Tested live 2026-12-10 with Pilot's
+// exact settings: the full Khaleeji rewrite matched gemini-3-flash-preview
+// (the model before it) with no tokens spent on thinking. Newer stable Flash
+// models (3.8 Flash, Gemini 4 Hydrogen) can't switch thinking below "low",
+// so they'd need a bigger output budget and a fresh test first.
+const GEMINI_MODEL    = 'gemini-3.6-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+// Why a fallback model? Any model can be busy (503 "This model is currently
+// experiencing high demand", seen on the preview 2026-12-08) or removed
+// (404). After one retry, callGemini moves to this one, the previous main
+// model, also tested live with Pilot's prompt. It lives only here —
+// options.js tests the key against GEMINI_MODEL, and a valid key works for
+// both.
+//
+// Thinking is off on both, set differently: gemini-3.6-flash takes
+// thinkingLevel, and 'minimal' is its lowest (ai.google.dev/gemini-api/docs/
+// thinking); the older preview still takes thinkingBudget: 0. Either way no
+// output tokens go to hidden reasoning (see invariant 6).
+const GEMINI_FALLBACK_MODEL = 'gemini-3-flash-preview';
+const GEMINI_MODELS = Object.freeze([
+  { id: GEMINI_MODEL, endpoint: GEMINI_ENDPOINT, thinkingConfig: { thinkingLevel: 'minimal' } },
+  {
+    id            : GEMINI_FALLBACK_MODEL,
+    endpoint      : `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_FALLBACK_MODEL}:generateContent`,
+    thinkingConfig: { thinkingBudget: 0 },
+  },
+]);
 
 // ── Tunable limits — one place to change, everywhere benefits ─────────────────
 const LIMITS = Object.freeze({
@@ -55,18 +83,39 @@ const IMAGE_NORMALIZE_DEFAULTS = Object.freeze({
 });
 
 // ── Upscaling via the Pilot Hub (Upscayl on the iMac) ─────────────────────────
-// Optional, chosen per paste in the popup. A small source photo is sent to the
-// hub, upscaled 4× there and shrunk back to ≤ REENCODE_MAX_DIM, then goes
-// through exactly the same cover normalisation / gallery re-encode as any
-// other image — upscaling only changes what those steps start from.
-// The hub address and team key live in chrome.storage.local.hub ({ url, key }).
+// Optional, chosen per paste in the popup: the user ticks which photos to
+// upscale. Each picked photo is sent to the hub, which always runs Upscayl at
+// 4× and then shrinks the result to the size we ask for (scale × the
+// photo's longest side, capped by the "max size after upscaling" setting).
+// The result then goes through exactly the same cover normalisation / gallery
+// re-encode as any other image — upscaling only changes what those steps
+// start from. Hub address + team key: chrome.storage.local.hub ({ url, key }).
 const UPSCALE = Object.freeze({
   defaultHubUrl : 'https://pilot.ranin.dpdns.org',
-  smallBelow    : 800,                         // "small only": longest side under this
   // The hub refuses bigger inputs so one job stays inside Cloudflare's 100 s
   // limit; checking here too saves uploading an image that would bounce.
-  maxSide       : { fast: 1600, best: 1200 },
+  maxInput      : { fast: 1600, best: 1200 },
+  // Fallbacks when the popup didn't send a value (keep in sync with
+  // UPSCALE_DEFAULTS in popup.js and options.js).
+  scale         : 4,
+  maxOutput     : 1600,
+  // Skip a photo whose target is less than this much bigger than it already
+  // is: a 1500 px photo "upscaled" to 1600 px costs a hub round-trip and a
+  // bigger file for no visible gain.
+  minGain       : 1.2,
   timeoutMs     : 100_000,
+});
+
+// ── File-size budget ──────────────────────────────────────────────────────────
+// Every photo we hand to Salla (cover and gallery, upscaled or not) is a WebP
+// that should stay under settings.maxImageKB. Why step the quality down
+// instead of shrinking the photo? Resizing would break invariant #3 for
+// gallery shots; WebP at 0.80 still looks clean on product photos. The floor
+// (last step) stops it from going blocky: a photo still over budget there is
+// kept at the floor quality rather than degraded further.
+const SIZE_BUDGET = Object.freeze({
+  defaultKB    : 300,                          // keep in sync with options.js
+  qualitySteps : [IMAGE_NORMALIZE_DEFAULTS.quality, 0.85, 0.8, 0.75, 0.7],
 });
 
 // ── Message router ─────────────────────────────────────────────────────────────
@@ -75,8 +124,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     case 'fetchImages':
       // msg.normalize is forwarded from settings.normalizeImages (default true).
       // Set to false to bypass normalisation and ship the original bytes.
-      // msg.upscale is { mode: 'small'|'all', quality: 'fast'|'best' } or null.
-      fetchImagesBatched(msg.urls, msg.normalize !== false, msg.upscale ?? null)
+      // msg.upscale is { quality, scale, maxOutput, picks: [urls] } or null.
+      // msg.maxKB is the per-photo file-size budget (0 = no limit).
+      fetchImagesBatched(msg.urls, msg.normalize !== false, msg.upscale ?? null, msg.maxKB ?? SIZE_BUDGET.defaultKB)
         .then(sendResponse)
         .catch(() => sendResponse([]));
       return true;   // keep port open for async response
@@ -90,7 +140,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return true;
 
     case 'aiRewrite':
-      aiRewriteGemini(msg.title, msg.description, msg.sourceUrl, msg.apiKey, msg.rewriteRules)
+      aiRewriteGemini(msg.title, msg.description, msg.sourceUrl, msg.apiKey, msg.rewriteRules, msg.imageCount)
         .then(sendResponse)
         .catch(e => sendResponse({ error: e.message }));
       return true;
@@ -212,7 +262,7 @@ async function normalizeImageBlob(input, opts = {}, label = '') {
     bitmap.close?.();
 
     // ── Encode and return ──
-    const newBlob = await out.convertToBlob({ type: o.format, quality: o.quality });
+    const { blob: newBlob, quality } = await encodeWithinBudget(out, o.format, o.maxKB);
     const ms = Date.now() - start;
     const inKB  = (inputBytes / 1024) | 0;
     const outKB = (newBlob.size / 1024) | 0;
@@ -220,7 +270,7 @@ async function normalizeImageBlob(input, opts = {}, label = '') {
     console.info(
       `[ProductCopier] 🎨 normalised ${label || 'image'}: ` +
       `${bitmap.width}×${bitmap.height} ${input.mimeType.replace('image/','')} (${inKB} KB) → ` +
-      `${o.size}×${o.size} ${o.format.replace('image/','')} (${outKB} KB), ` +
+      `${o.size}×${o.size} ${o.format.replace('image/','')} (${outKB} KB, q${quality}), ` +
       `crop ${cropW}×${cropH}, draw ${drawW|0}×${drawH|0} (${fitMode}), found=${found}, ${ms}ms`
     );
     return {
@@ -241,12 +291,13 @@ async function normalizeImageBlob(input, opts = {}, label = '') {
 // brand-style framing matters most. Subsequent gallery images keep their
 // original size, format, and framing so detail / context shots aren't
 // destructively recropped.
-async function fetchImagesBatched(urls, normalize = true, upscale = null) {
+async function fetchImagesBatched(urls, normalize = true, upscale = null, maxKB = SIZE_BUDGET.defaultKB) {
   if (!urls?.length) return [];
   // Resolve the hub once per paste. No saved key means no upscaling, silently —
-  // the popup already greys the switch out in that case.
-  const hub = upscale ? await getHub() : null;
-  const up  = hub ? { ...upscale, hub } : null;
+  // the popup already greys the switch out in that case. Picks are matched by
+  // URL, not index, so the dedup below can't shift them onto another photo.
+  const hub = upscale?.picks?.length ? await getHub() : null;
+  const up  = hub ? { ...upscale, picks: new Set(upscale.picks), hub } : null;
   // Dedup exact-URL duplicates BEFORE fetching. The DOM scraper's per-source
   // dedup (computeImageBase) handles size-variant URLs, but identical URLs
   // can still slip through when the same image appears as e.g. <#landingImage>
@@ -258,13 +309,17 @@ async function fetchImagesBatched(urls, normalize = true, upscale = null) {
     console.info(`[ProductCopier] 🧹 deduped ${before - urls.length} duplicate URL(s) before fetch`);
   }
   const start = Date.now();
-  console.info(`[ProductCopier] 📥 fetching ${urls.length} image(s), normalize-first=${normalize}, upscale=${up ? `${up.mode}/${up.quality}` : 'off'}`);
+  console.info(
+    `[ProductCopier] 📥 fetching ${urls.length} image(s), normalize-first=${normalize}, ` +
+    `upscale=${up ? `${up.picks.size} picked, ${up.quality}, ${up.scale}× ≤ ${up.maxOutput}px` : 'off'}, ` +
+    `budget=${maxKB ? `${maxKB} KB` : 'none'}`
+  );
   const out = [];
   for (let i = 0; i < urls.length; i += LIMITS.imgBatchSize) {
     const batch   = urls.slice(i, i + LIMITS.imgBatchSize);
     const settled = await Promise.allSettled(
       // Only image #0 (the cover / first gallery slot in Salla) gets normalised.
-      batch.map((url, j) => fetchProductImage(url, i + j, normalize && (i + j) === 0, up))
+      batch.map((url, j) => fetchProductImage(url, i + j, normalize && (i + j) === 0, up, maxKB))
     );
     settled.forEach(r => { if (r.status === 'fulfilled' && r.value) out.push(r.value); });
   }
@@ -280,7 +335,7 @@ async function fetchImagesBatched(urls, normalize = true, upscale = null) {
   return out;
 }
 
-async function fetchProductImage(url, idx, normalize = true, up = null) {
+async function fetchProductImage(url, idx, normalize = true, up = null, maxKB = SIZE_BUDGET.defaultKB) {
   if (!url || url.startsWith('data:') || url.startsWith('blob:')) return null;
   let result = await fetchAsBase64(url, LIMITS.productImageBytes, LIMITS.imgFetchMs);
   if (!result) {
@@ -290,16 +345,16 @@ async function fetchProductImage(url, idx, normalize = true, up = null) {
   // Upscale BEFORE normalising, so the cover template and the gallery
   // re-encode both work from the sharper pixels.
   let upscaled = false, upscaleError;
-  if (up) ({ result, upscaled, upscaleError } = await maybeUpscale(result, up, `image #${idx + 1}`));
+  if (up?.picks.has(url)) ({ result, upscaled, upscaleError } = await maybeUpscale(result, up, `image #${idx + 1}`));
   if (normalize) {
     // Cover image — full brand normalisation: auto-crop → centre on a white
     // 1000×1000 square with 15% margin → encode as WebP.
-    result = await normalizeImageBlob(result, {}, `image #${idx + 1}`);
+    result = await normalizeImageBlob(result, { maxKB }, `image #${idx + 1}`);
   } else {
     // Gallery images — keep the original dimensions and framing (so detail
     // shots / infographics / lifestyle photos aren't destructively cropped),
     // but still re-encode as WebP for consistent format + smaller payload.
-    result = await reencodeAsWebP(result, `image #${idx + 1}`);
+    result = await reencodeAsWebP(result, `image #${idx + 1}`, maxKB);
   }
   const ext = mimeToExt(result.mimeType);
   // Drop the temp Blob from the returned object so we don't ship it across
@@ -345,12 +400,13 @@ async function maybeUpscale(input, up, label) {
     bm.close?.();
   } catch { return keep(); }
 
+  // Target size: scale × the longest side, never above the user's cap or the
+  // gallery re-encode cap (anything bigger would just be shrunk again).
   const longest = Math.max(w, h);
-  const limit = up.mode === 'all'
-    ? UPSCALE.maxSide[up.quality]
-    : Math.min(UPSCALE.smallBelow, UPSCALE.maxSide[up.quality]);
-  if (longest >= limit) {
-    console.info(`[ProductCopier] ⬆️ ${label} is ${w}×${h} — big enough, not upscaling`);
+  const scale   = [2, 3, 4].includes(up.scale) ? up.scale : UPSCALE.scale;
+  const target  = Math.round(Math.min(scale * longest, up.maxOutput || UPSCALE.maxOutput, REENCODE_MAX_DIM));
+  if (longest > UPSCALE.maxInput[up.quality] || target < longest * UPSCALE.minGain) {
+    console.info(`[ProductCopier] ⬆️ ${label} is ${w}×${h} — big enough for a ${target}px target, not upscaling`);
     return keep();
   }
 
@@ -358,7 +414,7 @@ async function maybeUpscale(input, up, label) {
     return await viaHub(async () => {
       const start = Date.now();
       const resp = await fetch(
-        `${up.hub.url}/v1/upscale?quality=${up.quality}&maxDim=${REENCODE_MAX_DIM}`,
+        `${up.hub.url}/v1/upscale?quality=${up.quality}&maxDim=${target}`,
         {
           method      : 'POST',
           credentials : 'omit',
@@ -377,7 +433,7 @@ async function maybeUpscale(input, up, label) {
       const blob = await resp.blob();
       console.info(
         `[ProductCopier] ⬆️ upscaled ${label}: ${w}×${h} → ${resp.headers.get('X-Pilot-To') ?? '?'} ` +
-        `(${up.quality}, ${(blob.size / 1024) | 0} KB) in ${((Date.now() - start) / 1000).toFixed(1)}s`
+        `(${up.quality}, ${scale}×, target ${target}px, ${(blob.size / 1024) | 0} KB) in ${((Date.now() - start) / 1000).toFixed(1)}s`
       );
       return {
         result   : { base64: await blobToBase64(blob), mimeType: blob.type || 'image/jpeg', blob },
@@ -406,9 +462,11 @@ async function maybeUpscale(input, up, label) {
 //      OffscreenCanvas that big can fail silently or burn memory. We cap
 //      the longest side at 2000 px while preserving aspect ratio.
 const REENCODE_MAX_DIM = 2000;
-async function reencodeAsWebP(input, label = '') {
+async function reencodeAsWebP(input, label = '', maxKB = SIZE_BUDGET.defaultKB) {
   if (!input?.blob) return input;
-  if (input.mimeType === 'image/webp') {
+  // An existing WebP is passed through untouched unless it's over the budget —
+  // re-encoding it would only add a second round of compression.
+  if (input.mimeType === 'image/webp' && (!maxKB || input.blob.size <= maxKB * 1024)) {
     console.info(
       `[ProductCopier] 📷 ${label || 'image'} already webp, ` +
       `${(input.blob.size / 1024) | 0} KB — passing through`
@@ -443,17 +501,14 @@ async function reencodeAsWebP(input, label = '') {
     ctx.drawImage(bitmap, 0, 0, w, h);
     bitmap.close?.();
 
-    const blob = await c.convertToBlob({
-      type    : 'image/webp',
-      quality : IMAGE_NORMALIZE_DEFAULTS.quality,
-    });
+    const { blob, quality } = await encodeWithinBudget(c, 'image/webp', maxKB);
     const ms    = Date.now() - start;
     const inKB  = (input.blob.size / 1024) | 0;
     const outKB = (blob.size / 1024)       | 0;
     console.info(
       `[ProductCopier] 📷 reencoded ${label || 'image'}: ` +
       `${bitmap.width}×${bitmap.height} ${input.mimeType.replace('image/','')} (${inKB} KB) → ` +
-      `${w}×${h} webp (${outKB} KB)${scaled ? ' [scaled to fit cap]' : ''}, ${ms}ms`
+      `${w}×${h} webp (${outKB} KB, q${quality})${scaled ? ' [scaled to fit cap]' : ''}, ${ms}ms`
     );
     return { base64: await blobToBase64(blob), mimeType: 'image/webp', blob };
   } catch (e) {
@@ -461,6 +516,17 @@ async function reencodeAsWebP(input, label = '') {
     console.warn(`[ProductCopier] ⚠️ reencode failed for ${label || 'image'} (using original):`, e?.message);
     return input;
   }
+}
+
+// Encode a canvas, stepping the quality down until the file fits maxKB (see
+// SIZE_BUDGET). maxKB 0/undefined = no budget, one encode at full quality.
+async function encodeWithinBudget(canvas, type, maxKB) {
+  let blob, quality;
+  for (quality of SIZE_BUDGET.qualitySteps) {
+    blob = await canvas.convertToBlob({ type, quality });
+    if (!maxKB || blob.size <= maxKB * 1024) break;
+  }
+  return { blob, quality };
 }
 
 // ── Description image embedding ───────────────────────────────────────────────
@@ -513,44 +579,7 @@ async function aiExtractGemini(pageHtml, pageUrl, apiKey, rewriteRules = null) {
   // Rewritten descriptions can be longer than raw-extracted ones.
   const maxOutputTokens = useRewrite ? 2048 : 1024;
 
-  // Send the key as a header so it doesn't show up in service-worker request
-  // logs / browser network history. Both auth methods are accepted by Google.
-  //
-  // Two important generationConfig flags:
-  //   responseMimeType: "application/json"
-  //     Asks Gemini to constrain output to a single valid JSON document.
-  //     Eliminates markdown-fence/prose-prefix parsing that the old
-  //     "ask for JSON in the prompt" approach was vulnerable to.
-  //   thinkingConfig.thinkingBudget: 0
-  //     Gemini 2.5+ Flash defaults to "thinking" mode which silently
-  //     consumes output tokens on hidden chain-of-thought before producing
-  //     visible text. For deterministic JSON extraction we don't need it,
-  //     and it would otherwise truncate our maxOutputTokens budget.
-  const resp = await fetch(GEMINI_ENDPOINT, {
-    method  : 'POST',
-    headers : {
-      'Content-Type'  : 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body    : JSON.stringify({
-      contents         : [{ parts: [{ text: prompt }] }],
-      generationConfig : {
-        temperature,
-        maxOutputTokens,
-        responseMimeType : 'application/json',
-        thinkingConfig   : { thinkingBudget: 0 },
-      },
-    }),
-    signal  : AbortSignal.timeout(LIMITS.aiFetchMs),
-  });
-
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({}));
-    throw new Error(err.error?.message ?? `Gemini HTTP ${resp.status}`);
-  }
-
-  const data = await resp.json();
-  const text = (data.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim();
+  const { text } = await callGemini(prompt, { temperature, maxOutputTokens }, apiKey);
   const parsed = parseGeminiJson(text, 'aiExtractGemini');
   // We deliberately drop parsed.images even if Gemini returns one — popup.js
   // pairs this AI text with images from the DOM scraper, which is more
@@ -562,6 +591,59 @@ async function aiExtractGemini(pageHtml, pageUrl, apiKey, rewriteRules = null) {
   };
 }
 
+// ── Gemini call: retry, then fall back ───────────────────────────────────────
+// Every Gemini request goes through here. The key travels in the
+// x-goog-api-key header, never the URL (invariant 5), and the reply is
+// constrained to one JSON document (responseMimeType). Busy answers — 429
+// rate limit, 500/502/503/504 overload — get a second try 1.5 s later, then
+// the next model in GEMINI_MODELS; a timeout or 404 (model retired or
+// renamed) skips straight to the next model. Anything else (bad key, bad
+// request) is thrown at once, since another model wouldn't fix it. Returns
+// the reply text and the model used.
+const GEMINI_RETRYABLE = new Set([429, 500, 502, 503, 504]);
+
+async function callGemini(prompt, { temperature, maxOutputTokens }, apiKey) {
+  let lastError = null;
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (attempt > 1) await new Promise(r => setTimeout(r, 1500));
+      let resp;
+      try {
+        resp = await fetch(model.endpoint, {
+          method  : 'POST',
+          headers : { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body    : JSON.stringify({
+            contents         : [{ parts: [{ text: prompt }] }],
+            generationConfig : {
+              temperature,
+              maxOutputTokens,
+              responseMimeType : 'application/json',
+              thinkingConfig   : model.thinkingConfig,
+            },
+          }),
+          signal  : AbortSignal.timeout(LIMITS.aiFetchMs),
+        });
+      } catch (e) {
+        lastError = e.name === 'TimeoutError' ? new Error('انتهت مهلة Gemini') : e;
+        console.warn(`[ProductCopier] Gemini ${model.id} try ${attempt}: ${lastError.message}`);
+        if (e.name === 'TimeoutError') break;
+        continue;
+      }
+      if (resp.ok) {
+        const data = await resp.json();
+        if (model.id !== GEMINI_MODEL) console.info(`[ProductCopier] Gemini answered via fallback ${model.id}`);
+        return { text: (data.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim(), model: model.id };
+      }
+      const err = await resp.json().catch(() => ({}));
+      lastError = new Error(err.error?.message ?? `Gemini HTTP ${resp.status}`);
+      console.warn(`[ProductCopier] Gemini ${model.id} try ${attempt}: HTTP ${resp.status}`);
+      if (resp.status === 404) break;
+      if (!GEMINI_RETRYABLE.has(resp.status)) throw lastError;
+    }
+  }
+  throw new Error(`Gemini غير متاح حالياً على النموذجين، جرّب بعد دقيقة (${lastError?.message ?? ''})`);
+}
+
 // ── Gemini AI rewrite (paste-time) ───────────────────────────────────────────
 // Purpose: transform an already-extracted title + description into the user's
 // store style. The DOM scraper has already done the hard work — Gemini just
@@ -571,45 +653,38 @@ async function aiExtractGemini(pageHtml, pageUrl, apiKey, rewriteRules = null) {
 //   The extract path needs the entire page HTML (12 KB) for context. The
 //   rewrite path needs only the structured title + description, which is
 //   typically <2 KB. This makes the rewrite prompt ~5x cheaper and ~3x faster.
-async function aiRewriteGemini(title, description, sourceUrl, apiKey, rewriteRules) {
+async function aiRewriteGemini(title, description, sourceUrl, apiKey, rewriteRules, imageCount = 0) {
   if (!apiKey) throw new Error('مفتاح Gemini API مفقود');
   if (!rewriteRules || (!rewriteRules.titleRules && !rewriteRules.descRules && !rewriteRules.examples)) {
     throw new Error('لا توجد قواعد إعادة كتابة محفوظة');
   }
   if (!title?.trim()) throw new Error('لا يوجد عنوان لإعادة كتابته');
 
-  const prompt = buildRewriteOnlyPrompt(title, description, sourceUrl, rewriteRules);
+  const prompt = buildRewriteOnlyPrompt(title, description, sourceUrl, rewriteRules, imageCount);
 
-  const resp = await fetch(GEMINI_ENDPOINT, {
-    method  : 'POST',
-    headers : {
-      'Content-Type'  : 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body    : JSON.stringify({
-      contents         : [{ parts: [{ text: prompt }] }],
-      generationConfig : {
-        temperature      : 0.4,           // creative latitude for rewriting
-        maxOutputTokens  : 2048,
-        responseMimeType : 'application/json',
-        thinkingConfig   : { thinkingBudget: 0 },
-      },
-    }),
-    signal  : AbortSignal.timeout(LIMITS.aiFetchMs),
-  });
-
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({}));
-    throw new Error(err.error?.message ?? `Gemini HTTP ${resp.status}`);
-  }
-
-  const data = await resp.json();
-  const text = (data.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim();
+  const { text, model } = await callGemini(prompt, {
+    temperature     : 0.4,                // creative latitude for rewriting
+    // 3072, not 2048: besides the HTML description the reply now carries
+    // the SEO title/description, URL, subtitle, tags and photo ALT texts.
+    maxOutputTokens : 3072,
+  }, apiKey);
   const parsed = parseGeminiJson(text, 'aiRewriteGemini');
+  const str = v => (typeof v === 'string' ? v.trim() : '');
+  // Length limits are applied in popup.js, which also builds these fields
+  // when rewrite is off; here we only make sure the types are right.
   return {
-    title       : (parsed.title       ?? '').trim(),
-    description : (parsed.description ?? '').trim(),
-    aiRewritten : true,
+    title          : str(parsed.title),
+    description    : str(parsed.description),
+    seoTitle       : str(parsed.seoTitle),
+    seoDescription : str(parsed.seoDescription),
+    slug           : str(parsed.slug),
+    subtitle       : str(parsed.subtitle),
+    tags           : [].concat(parsed.tags ?? []).map(str).filter(Boolean),
+    // One per photo, in order; kept positional (blanks included) so ALT #n
+    // stays with photo #n.
+    imageAlts      : [].concat(parsed.imageAlts ?? []).map(str),
+    usedFallback   : model !== GEMINI_MODEL,
+    aiRewritten    : true,
   };
 }
 
@@ -617,7 +692,7 @@ async function aiRewriteGemini(title, description, sourceUrl, apiKey, rewriteRul
 // Takes the already-extracted title + description (not raw HTML) and asks
 // Gemini to produce the same product in the store's voice. Much shorter than
 // the extract+rewrite prompt because we skip the 12 KB of page HTML.
-function buildRewriteOnlyPrompt(title, description, sourceUrl, rules) {
+function buildRewriteOnlyPrompt(title, description, sourceUrl, rules, imageCount = 0) {
   const titleRulesBlock = rules.titleRules?.trim()
     ? `\nقواعد العنوان:\n${rules.titleRules.trim()}`
     : '';
@@ -633,12 +708,35 @@ function buildRewriteOnlyPrompt(title, description, sourceUrl, rules) {
   // Trim very long extracted descriptions so we don't waste tokens on noise.
   const safeDesc = (description ?? '').slice(0, 4000);
 
+  // Why ask for ALT text here? It rides on the same call, and Gemini words it
+  // from the product name and description like the rest. It can't see the
+  // photos, so it varies them by the product's features rather than claiming
+  // what each picture shows.
+  const altsBlock = imageCount > 0
+    ? `\n5. اكتب نص ALT لكل صورة من صور المنتج (${imageCount} صور بالترتيب، الأولى صورة الغلاف): الأول يذكر اسم المنتج ونوعه بوضوح، وكل نص بعده يذكر المنتج مع ميزة أو تفصيل مختلف من الوصف. نص عادي قصير ومناسب لمحركات البحث، 100 حرف كحد أقصى، بلا تكرار وبلا كلمة "صورة"`
+    : '';
+  const altsShape = imageCount > 0
+    ? `,"imageAlts":["${imageCount} نصوص ALT بالترتيب"]`
+    : '';
+
+  // Why the "جودة سلة" block? Salla scores every product 0–100 and has AI
+  // grade the name and description on exactly these points (help.salla.sa,
+  // "product content quality"). The store's own rules above still win; the
+  // block only fills in what they don't say. The extra fields (SEO title,
+  // meta description, URL, subtitle, tags) are scored items in Salla's
+  // checklist that the paste step fills.
   return `أنت خبير في كتابة محتوى المنتجات للتجارة الإلكترونية بالعربية مع خبرة في SEO.
 
 مهمتك:
 1. ترجم العنوان والوصف إلى العربية إن لم يكونا بها
 2. أعد كتابة العنوان والوصف بالعربية وفق القواعد والأمثلة أدناه
-3. حسّن النص لـ SEO العربي: أدرج الكلمات المفتاحية بشكل طبيعي في النص، لا تكرارها بشكل مبالغ${titleRulesBlock}${descRulesBlock}${examplesBlock}
+3. حسّن النص لـ SEO العربي: أدرج الكلمات المفتاحية بشكل طبيعي في النص، لا تكرارها بشكل مبالغ
+4. اكتب حقول SEO والعنوان الفرعي والوسوم الموصوفة في شكل JSON أدناه${altsBlock}${titleRulesBlock}${descRulesBlock}${examplesBlock}
+
+معايير جودة سلة (طبّقها فيما لا تحدده قواعد المتجر):
+- العنوان: يوضح نوع المنتج ويذكر العلامة التجارية أو الموديل أو أهم مواصفة، بلا رموز داخلية أو أرقام وحدها.
+- الوصف: يجيب عن: ما المنتج؟ ما أهم مميزاته؟ كيف يُستخدم؟ لمن هو؟ ويذكر الخامة والمقاسات ومحتويات العلبة إن وردت في المصدر.
+- لا تخترع مواصفات أو مزايا أو أرقاماً غير موجودة في العنوان أو الوصف الأصلي.
 
 ${sourceUrl ? `المصدر الأصلي: ${sourceUrl}\n` : ''}العنوان الأصلي:
 ${title}
@@ -647,7 +745,7 @@ ${title}
 ${safeDesc}
 
 أرجع JSON بهذا الشكل:
-{"title":"العنوان بالعربية","description":"الوصف HTML بالعربية مع الحفاظ على <p>, <ul>, <li>, <strong>"}`;
+{"title":"العنوان بالعربية","description":"الوصف HTML بالعربية مع الحفاظ على <p>, <ul>, <li>, <strong>","seoTitle":"عنوان صفحة المنتج لمحركات البحث، 60 حرفاً كحد أقصى","seoDescription":"وصف صفحة المنتج لمحركات البحث: جملة أو جملتان كاملتان تذكران المنتج وفائدته الأساسية، نص عادي بلا HTML، من 110 إلى 150 حرفاً ولا تتجاوز 150 أبداً","slug":"english-url-slug بأحرف إنجليزية صغيرة وأرقام وشرطات فقط، من 3 إلى 6 كلمات","subtitle":"عبارة قصيرة تظهر تحت اسم المنتج وتبرز فائدة واحدة، 50 حرفاً كحد أقصى","tags":["3 إلى 5 وسوم عربية قصيرة، كلمة أو كلمتان، بلا #"]${altsShape}}`;
 }
 
 // ── Prompt: extract only (no rewrite) ────────────────────────────────────────

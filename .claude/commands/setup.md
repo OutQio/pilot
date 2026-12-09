@@ -57,8 +57,8 @@ to you.** They paste it into the extension, not into chat.
 
 Tell them:
 1. Click the extension's puzzle-piece icon in Chrome's toolbar →
-   **Product Copier → Salla**
-2. Click the **⚙️ gear icon** in the top right of the popup
+   **Pilot** (it opens in Chrome's side panel)
+2. Click the **⚙️ gear icon** in the top of the Pilot side panel
 3. The Options page opens in a new tab
 4. Paste their API key into the **Gemini API Key** field
 5. Click **🧪 اختبار** (Test) — it should turn green and say

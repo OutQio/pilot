@@ -47,9 +47,9 @@
   <div class="section">
     <div class="section-title">⬆️ تكبير الصور — Pilot Hub</div>
     <div class="feature-card">
-      <h3>تكبير الصور الصغيرة على الآي ماك</h3>
+      <h3>تكبير الصور على الآي ماك</h3>
       <p>
-        عند تفعيل «تكبير الصور بدقة أعلى» في النافذة، تُرسل الصور الصغيرة إلى الآي ماك
+        عند تفعيل «تكبير الصور بدقة أعلى» في لوحة Pilot، تُرسل الصور التي تحددها إلى الآي ماك
         ليكبّرها Upscayl قبل تجهيزها ولصقها في سلة. إذا لم يكن الآي ماك متاحاً تُستخدم الصور الأصلية.
       </p>
     </div>
@@ -66,6 +66,58 @@
       <button class="btn btn-test"    id="btnTestHub" type="button">🧪 اختبار الاتصال</button>
     </div>
     <div id="hubStatus" class="status" role="status" aria-live="polite"></div>
+
+    <h3 class="subsection-title">إعدادات التكبير</h3>
+    <div class="field-grid">
+      <div>
+        <label for="upScale">مقدار التكبير</label>
+        <select id="upScale">
+          <option value="2">×2</option>
+          <option value="3">×3</option>
+          <option value="4">×4</option>
+        </select>
+      </div>
+      <div>
+        <label for="upMaxOutput">أقصى مقاس بعد التكبير</label>
+        <select id="upMaxOutput">
+          <option value="1000">1000 px</option>
+          <option value="1200">1200 px</option>
+          <option value="1600">1600 px</option>
+          <option value="2000">2000 px</option>
+        </select>
+      </div>
+      <div>
+        <label for="upSmallBelow">الصورة «صغيرة» إذا كانت أقل من</label>
+        <select id="upSmallBelow">
+          <option value="500">500 px</option>
+          <option value="800">800 px</option>
+          <option value="1000">1000 px</option>
+          <option value="1200">1200 px</option>
+        </select>
+      </div>
+      <div>
+        <label for="upDefaultPick">الصور المحددة عند النسخ</label>
+        <select id="upDefaultPick">
+          <option value="cover">صورة الغلاف فقط</option>
+          <option value="all">كل الصور</option>
+          <option value="small">الصغيرة فقط</option>
+          <option value="none">لا شيء (أختار بنفسي)</option>
+        </select>
+      </div>
+      <div>
+        <label for="upDefaultQuality">الجودة الافتراضية</label>
+        <select id="upDefaultQuality">
+          <option value="fast">سريع</option>
+          <option value="best">أعلى جودة</option>
+        </select>
+      </div>
+    </div>
+    <p class="hint">
+      الآي ماك يكبّر دائماً ×4 ثم يصغّر النتيجة للمقاس المطلوب، لذلك ×2 لا يكون أسرع لكنه يعطي ملفاً أصغر.
+      الصورة التي لن تكبر بشكل ملحوظ (أقل من ٢٠٪) تُترك كما هي.
+    </p>
+    <button class="btn btn-primary" id="btnSaveUpscale" type="button">💾 حفظ إعدادات التكبير</button>
+    <div id="upscaleStatus" class="status" role="status" aria-live="polite"></div>
   </div>
 
   <!-- ── Rewrite rules ── -->
@@ -135,6 +187,20 @@
     <label for="imgLimit">الحد الأقصى لصور المنتج: <strong id="maxImgVal">8</strong></label>
     <input type="range" id="imgLimit" min="1" max="15" value="8"/>
 
+    <label for="maxImageKB" style="margin-top:14px">أقصى حجم لكل صورة</label>
+    <p class="hint">كل الصور تُحفظ WebP. إذا تجاوزت الصورة هذا الحجم تُخفّض جودتها تدريجياً (حتى حد أدنى يحافظ على وضوحها) بدون تغيير مقاسها.</p>
+    <select id="maxImageKB">
+      <option value="150">150 KB</option>
+      <option value="300">300 KB</option>
+      <option value="500">500 KB</option>
+      <option value="1000">1 MB</option>
+      <option value="0">بدون حد</option>
+    </select>
+
+    <label for="promoTitle" style="margin-top:14px">العنوان الترويجي عند اللصق</label>
+    <p class="hint">عبارة تظهر على صورة المنتج في متجرك، مثل «جديد». سلة تحتسبها في جودة المنتج. اتركها فارغة إن لم ترد عنواناً ترويجياً.</p>
+    <input type="text" id="promoTitle" maxlength="25" placeholder="مثال: جديد"/>
+
     <button class="btn btn-primary" id="btnSaveSettings" type="button" style="margin-top:14px">
       💾 حفظ الإعدادات
     </button>
@@ -142,6 +208,7 @@
   </div>
 
 </div>
+<script src="default_rules.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

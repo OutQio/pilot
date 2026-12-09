@@ -29,10 +29,11 @@ on the iMac that runs Upscayl.
 |---|---|
 | `manifest.json` | MV3 manifest; **`version` is the source of truth — bump when you ship** |
 | `background.js` | Service worker. Message router (`fetchImages`, `aiExtract`, `aiRewrite`, `fetchDescriptionImages`), Gemini calls, image normaliser + WebP re-encoder (OffscreenCanvas), tolerant Gemini JSON parser. |
-| `content_copy.js` | In-page DOM scraper, runs on the source product page. Outputs title, description, images, `price` (`{ amount, currency }`) and `barcode` (check-digit-validated GTIN). Has site-specific paths for Salla, Shopify, WooCommerce, Magento, BigCommerce, Amazon (incl. amazon.sa via `#imageBlock` whole-HTML scan + thumbnail-ID synthesis), eBay, plus a generic 5-layer fallback chain. |
-| `paste_salla.js` | In-page Salla form filler. Three custom elements to handle: `<s-input>` (Stencil descriptor walk — title, `#price`, and the barcode field found by its «الباركود» placeholder), `<s-editor>` (Quill via `ClipboardEvent`), `<s-uploader>` (shadow-DOM pierce + DataTransfer). |
-| `popup.{html,js,css}` | Popup UI. Step 1 COPY (DOM only) + Step 2 PASTE (with optional rewrite toggle). |
+| `content_copy.js` | In-page DOM scraper, runs on the source product page. Outputs title, description, images, `price` (`{ amount, currency }`), `barcode` (check-digit-validated GTIN), `brand` and `mpn`. Has site-specific paths for Salla, Shopify, WooCommerce, Magento, BigCommerce, Amazon (incl. amazon.sa via `#imageBlock` whole-HTML scan + thumbnail-ID synthesis), eBay, plus a generic 5-layer fallback chain. |
+| `paste_salla.js` | In-page Salla form filler. Three custom elements to handle: `<s-input>` (Stencil descriptor walk — title, `#price`, the barcode field found by its «الباركود» placeholder, and the Salla quality fields `#title`/`#description`/`#url` (SEO), `#subtitle`, `#promotional_title`, `#mpn`), `<s-editor>` (Quill via `ClipboardEvent`), `<s-uploader>` (shadow-DOM pierce + DataTransfer). Tags and brand are `<s-select>`s. |
+| `popup.{html,js,css}` | The UI, shown in Chrome's **side panel** since 5.8.0 (`side_panel.default_path`; the file names are from the popup era). Step 1 COPY (DOM only) + Step 2 PASTE (with optional rewrite toggle). It stays open across tabs, so it re-reads Settings on `chrome.storage.onChanged`. |
 | `options.{html,js,css}` | Settings page. Gemini key, rewrite rules + examples, performance toggles. |
+| `default_rules.js` | The store's built-in rewrite rules + examples (`DEFAULT_REWRITE_RULES`) and `effectiveRewriteRules(saved)`. Loaded by `popup.html` and `options.html` before their scripts; rules saved in Settings replace it, and saving all three boxes empty brings it back. |
 | `icons/` | 16/32/48/128 px PNGs, generated from `brand/` — don't hand-edit. |
 | `fonts/` | Bundled Alexandria woff2 (Arabic + Latin subsets) + its OFL licence. Used by popup + options. |
 | `brand/` | Pilot identity: `BRAND.md`, logo SVG/PNGs, icon PNGs, and `source/build-brand.mjs` that regenerates them. Not loaded by the extension. |
@@ -52,11 +53,16 @@ on the iMac that runs Upscayl.
    service-worker staleness in the SW console.
 2. **`GEMINI_MODEL` constant lives in TWO files** (`background.js` and
    `options.js`) and **must stay identical**. The comment above each occurrence
-   says so. If you change the model, change both.
+   says so. If you change the model, change both — including the
+   `thinkingConfig` in `options.js`'s key test. `GEMINI_FALLBACK_MODEL`
+   (used by `callGemini` when the primary is busy or removed) lives only in
+   `background.js`.
 3. **Cover image (#1) gets full normalisation. Gallery images (#2..N) get
    only WebP re-encoding (no crop, no resize beyond a 2000 px dim cap).** This
    is enforced in `fetchImagesBatched` via `normalize && (i + j) === 0`. Don't
    regress this — full normalisation on lifestyle / detail shots destroys them.
+   The per-photo file-size cap (`settings.maxImageKB`, `SIZE_BUDGET` in
+   `background.js`) only lowers WebP quality, never dimensions, for this reason.
 4. **Copy step must NOT call Gemini.** Copy is DOM-only. Gemini was removed
    from copy in v5.3.0 because it hallucinates Amazon image URLs. Rewrite is
    strictly a paste-time decision via the popup toggle.
@@ -64,10 +70,13 @@ on the iMac that runs Upscayl.
    string.** Same for both the test endpoint (`options.js`) and the live
    call (`background.js`).
 6. **Generation config requires both `responseMimeType: "application/json"`
-   AND `thinkingConfig.thinkingBudget: 0`** on every Gemini call. Without
-   `thinkingBudget: 0`, Gemini 2.5+ Flash silently consumes `maxOutputTokens`
-   on hidden chain-of-thought before producing visible text — and the user
-   gets `MAX_TOKENS` with empty body.
+   AND thinking switched off** on every Gemini call. With thinking on, Flash
+   models silently consume `maxOutputTokens` on hidden chain-of-thought
+   before producing visible text — and the user gets `MAX_TOKENS` with empty
+   body. The primary (`gemini-3.6-flash`) takes `thinkingLevel: 'minimal'`;
+   the older preview fallback takes `thinkingBudget: 0`. Each entry in `GEMINI_MODELS` carries
+   its own `thinkingConfig`, and every call goes through `callGemini`
+   (retry on 429/5xx, then the fallback model).
 7. **Gemini JSON parsing always goes through `parseGeminiJson` (never raw
    `JSON.parse`).** It tolerates trailing prose, concatenated objects,
    markdown fences, and braces-in-strings — all real failure modes seen in
@@ -83,6 +92,8 @@ on the iMac that runs Upscayl.
     `mimeToExt(mimeType)`. Salla's uploader doesn't validate extensions
     strictly, but consistency matters for the data-entry team.
 11. **Upscaling happens BEFORE normalise / re-encode and never fails a paste.**
+    Only the photos ticked in the popup are sent (matched by URL, not index),
+    at `maxDim = min(scale × longest side, upscaleSettings.maxOutput, 2000)`.
     `maybeUpscale` in `background.js` returns the original image on any error.
     Hub requests go one at a time through `viaHub` — a request queued behind
     others on the hub can exceed Cloudflare's 100 s limit (524).
@@ -133,6 +144,10 @@ on the iMac that runs Upscayl.
   storage. Don't break that contract — the options page writes those keys.
 - Don't add the `images` field to the requested JSON shape. The DOM scraper
   handles images; Gemini is text-only at paste time.
+- The JSON shape also carries the Salla quality fields (`seoTitle`,
+  `seoDescription`, `slug`, `subtitle`, `tags`). `qualityFields` in
+  `popup.js` applies Salla's length limits and builds the fallbacks when
+  rewrite is off — keep limits there, not in the prompt parser.
 
 ### Add a new background message action
 - Add a `case '<name>':` to the router in `background.js` (around line 35).
@@ -172,7 +187,7 @@ There's no formal test suite. Three live workflows:
 
 For `node --check` syntax verification:
 ```bash
-for f in background.js content_copy.js popup.js options.js paste_salla.js; do
+for f in background.js content_copy.js popup.js options.js paste_salla.js default_rules.js; do
   node --check "$f" && echo "✓ $f"
 done
 ```
@@ -255,7 +270,8 @@ X" — don't ask "where does that go?", just go there.
   `{ enabled, titleRules, descRules, examples }`. The Options page
   writes these; popup reads them.
 - **Voice / tone changes:** ask the user to update the rules text in
-  Options, not the code. The prompt scaffolding stays generic.
+  Options, not the code. The prompt scaffolding stays generic. To change
+  the rules everyone gets by default, edit `default_rules.js`.
 
 ### Add a new popup feature
 - **UI:** `popup.html` — add the markup. Match the existing card pattern.

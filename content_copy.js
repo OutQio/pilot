@@ -11,7 +11,7 @@
 
   // Build stamp — bump on every change so we can verify in DevTools that
   // Chrome is loading the latest version (no cached service-worker copy).
-  console.info('[ProductCopier] content_copy.js build 5.6.0 (copies price + barcode)');
+  console.info('[ProductCopier] content_copy.js build 5.8.0 (copies brand + MPN)');
 
   // ── Selector lists — defined once, used consistently throughout ──────────────
   // Order matters: more specific / higher-quality selectors come first.
@@ -110,9 +110,10 @@
     '#price_inside_buybox',
   ];
 
-  // Spec-table rows that may carry a labelled barcode (Amazon "EAN"/"UPC",
-  // Arabic stores "الباركود"). The label is checked before the value is used.
-  const BARCODE_ROW_SELECTORS = 'tr, #detailBullets_feature_div li';
+  // Spec-table rows that may carry a labelled barcode, brand or model number
+  // (Amazon "EAN" / "Brand" / "Item model number", Arabic stores "الباركود").
+  // The label is checked before the value is used.
+  const SPEC_ROW_SELECTORS = 'tr, #detailBullets_feature_div li';
 
   // Junk URL fragments we never want as a product image.
   // Lowercased before comparison; matches anywhere in the URL.
@@ -400,7 +401,7 @@
   // ── 3. IMAGES ─────────────────────────────────────────────────────────────────
 
   // Compute a normalised dedup key for an image URL. Reduces:
-  //   Salla    : -500x500-ABC123.jpg              → -NORM.jpg
+  //   Salla    : <uuid>-500x500-<name>.jpg        → /salla-<name>.jpg
   //   Shopify  : _500x500.jpg / _500x.jpg / _x500 → -NORM.jpg
   //   WC/Magento: -500x500.jpg                    → -NORM.jpg
   //   Amazon   : ._AC_SX425_.jpg / ._AC_UL232_…   → .NORM.jpg
@@ -414,6 +415,12 @@
     try { base = decodeURIComponent(url); } catch { base = url; }
     base = base
       .replace(/^https?:\/\/[^/]+\/cdn-cgi\/image\/[^/]+\//i, '')
+      // Why key Salla on the trailing name? Salla gives every size its own
+      // UUID prefix and keeps only the original upload's name in common:
+      //   <uuid-A>-1000x1000-<name>.png  vs  <uuid-B>-500x500-<name>.png
+      // Without this the 500 px copy in og:image (and the sticky price bar)
+      // counts as an extra photo. Sizes can be fractional (1000x683.59375).
+      .replace(/\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-\d+(?:\.\d+)?x\d+(?:\.\d+)?-([A-Za-z0-9]+)(\.[a-z]+)/gi, '/salla-$1$2')
       .replace(/-\d+x\d+-[A-Za-z0-9]+(\.[a-z]+|$)/gi, '-NORM$1')
       .replace(/[_-]\d+x\d*(\.[a-z]+)/gi, '-NORM$1')
       .replace(/[_-]x\d+(\.[a-z]+)/gi, '-NORM$1')
@@ -461,7 +468,7 @@
         !/\._(?:AC|S[XYL]|SR|SS|UF|UL|US|AA)_/i.test(url)) {
       score += 50;
     }
-    const sizeMatch = url.match(/[_-](\d{2,4})x\d*[._]/i) ?? url.match(/[wh]idth=(\d{2,4})/i);
+    const sizeMatch = url.match(/[_-](\d{2,4})x\d*[._-]/i) ?? url.match(/[wh]idth=(\d{2,4})/i);
     if (sizeMatch) score += Math.min(parseInt(sizeMatch[1], 10), 2000) / 100;
     return score;
   }
@@ -512,6 +519,7 @@
         if (url) add(url, 90);
       });
     }
+    const galleryCount = results.length;
 
     // B. JSON-LD structured data (most semantically correct source)
     jsonLdProducts().forEach(item => {
@@ -601,6 +609,11 @@
       });
     }
 
+    // Gallery / JSON-LD / microdata / Amazon are the page's real photo set.
+    // Once they've produced anything, og:image is just a resized share copy
+    // of the cover (Salla: 500x500) and must not be added as another photo.
+    const foundGallery = results.length > 0;
+
     // D. Description images (bundle products often use these as main visuals)
     // Reuses DESCRIPTION_SELECTORS so we never have a hard-coded duplicate.
     let descEl = null;
@@ -618,12 +631,16 @@
       });
     }
 
-    // E. Full-page fallback (only when gallery + JSON-LD gave fewer than 3 images)
+    // E. Full-page fallback (only when no gallery selector matched and the
+    // other sources gave fewer than 3 images)
     // Many sites (Carrefour Tailwind UI, custom React stores) don't match any
     // of our gallery selectors, so this branch carries the load. We must apply
     // BOTH filters here — junk-area for nav/footer, and other-product for
     // recommendation tiles.
-    if (results.length < 3) {
+    // Why not when the gallery matched? Then the gallery IS the photo set, even
+    // if it's 1–2 photos; scanning the page only adds payment logos, the store
+    // logo and the 500 px cover copy from Salla's sticky price bar.
+    if (galleryCount === 0 && results.length < 3) {
       document.querySelectorAll('img').forEach(img => {
         const { w, h } = imgSize(img);
         if ((w && w < 200) || (h && h < 200)) return;
@@ -634,15 +651,17 @@
       });
     }
 
-    // F. Open Graph / Twitter meta tags (last resort)
-    document.querySelectorAll('meta[property="og:image"], meta[property="og:image:url"], meta[property="og:image:secure_url"]').forEach((m, i) => {
-      const abs = toAbs(m.content);
-      if (abs) add(abs, 15 - i);
-    });
-    const tw = document.querySelector('meta[name="twitter:image"]');
-    if (tw) {
-      const abs = toAbs(tw.content);
-      if (abs) add(abs, 10);
+    // F. Open Graph / Twitter meta tags (last resort, see foundGallery)
+    if (!foundGallery) {
+      document.querySelectorAll('meta[property="og:image"], meta[property="og:image:url"], meta[property="og:image:secure_url"]').forEach((m, i) => {
+        const abs = toAbs(m.content);
+        if (abs) add(abs, 15 - i);
+      });
+      const tw = document.querySelector('meta[name="twitter:image"]');
+      if (tw) {
+        const abs = toAbs(tw.content);
+        if (abs) add(abs, 10);
+      }
     }
 
     results.sort((a, b) => b.priority - a.priority);
@@ -785,7 +804,7 @@
 
     // C. Labelled spec-table rows. Case-sensitive on purpose: /ean/i would
     // match "clean" or "Ocean".
-    for (const row of document.querySelectorAll(BARCODE_ROW_SELECTORS)) {
+    for (const row of document.querySelectorAll(SPEC_ROW_SELECTORS)) {
       const label = row.querySelector('th, .a-text-bold, td')?.textContent ?? '';
       if (!/\b(?:EAN|UPC|GTIN|ISBN-13)\b|باركود/.test(label)) continue;
       const g = pickGtin(row.textContent.replace(label, ''));
@@ -802,6 +821,71 @@
       }
     }
     return null;
+  }
+
+  // Short labelled values (brand, model number). Amazon wraps its labels in
+  // bidi marks and colons ("Item model number ‏ : ‎ AB-12"); anything long is
+  // a sentence, not a value.
+  function cleanSpecValue(raw) {
+    if (raw == null || typeof raw === 'object') return null;
+    const s = String(raw).replace(/[‎‏]/g, '').replace(/^[\s:：]+/, '').replace(/\s+/g, ' ').trim();
+    return s && s.length <= 60 && !/^https?:/i.test(s) ? s : null;
+  }
+
+  // Value of the first spec row whose label matches `re`.
+  function specRowValue(re) {
+    for (const row of document.querySelectorAll(SPEC_ROW_SELECTORS)) {
+      const label = row.querySelector('th, .a-text-bold, td')?.textContent ?? '';
+      if (!re.test(label.replace(/[‎‏:]/g, '').trim())) continue;
+      const value = cleanSpecValue(row.textContent.replace(label, ''));
+      if (value) return value;
+    }
+    return null;
+  }
+
+  // → brand name or null. Paste only picks it when the Salla store already
+  // has a brand with that name, so a store name posing as the brand (Shopify
+  // puts the vendor here) is harmless.
+  function extractBrand() {
+    for (const product of jsonLdProducts()) {
+      for (const b of [].concat(product?.brand ?? [])) {
+        const name = cleanSpecValue(typeof b === 'object' ? b?.name : b);
+        if (name) return name;
+      }
+    }
+    const ip = document.querySelector('[itemprop="brand"]');
+    const ipName = cleanSpecValue(ip?.getAttribute('content') || ip?.querySelector('[itemprop="name"]')?.textContent || ip?.textContent);
+    if (ipName) return ipName;
+
+    const meta = cleanSpecValue(document.querySelector('meta[property="product:brand"], meta[property="og:brand"]')?.content);
+    if (meta) return meta;
+
+    const row = specRowValue(/^(?:Brand|العلامة التجارية|الماركة)$/i);
+    if (row) return row;
+
+    // Amazon byline: "Visit the Sony Store" / "Brand: Sony" / «زيارة متجر Sony»
+    const byline = document.querySelector('#bylineInfo')?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+    const m = byline.match(/^Visit the (.+?) Store$|^Brand: (.+)$|^زيارة متجر (.+)$|^العلامة التجارية: (.+)$/);
+    return cleanSpecValue(m?.slice(1).find(Boolean));
+  }
+
+  // → manufacturer part / model number or null
+  function extractMpn() {
+    for (const product of productsWithVariants()) {
+      for (const node of [product, ...[].concat(product?.offers ?? [])]) {
+        const mpn = cleanSpecValue(['string', 'number'].includes(typeof node?.mpn) ? node.mpn : null);
+        if (mpn) return mpn;
+      }
+    }
+    const ip = document.querySelector('[itemprop="mpn"]');
+    const ipMpn = cleanSpecValue(ip?.getAttribute('content') || ip?.textContent);
+    if (ipMpn) return ipMpn;
+
+    // Part-number rows first: on spec sheets like Newegg's, "Model" is often
+    // a marketing name ("Samsung 990 PRO 2TB") and the MPN sits under
+    // "Part Number" (MZ-V9P2T0B/AM).
+    return specRowValue(/^(?:MPN|(?:Manufacturer )?Part Number|رقم القطعة)$/i)
+        ?? specRowValue(/^(?:Item model number|Model number|Model|رقم موديل السلعة|رقم الموديل|الموديل)$/i);
   }
 
   // Shopify themes rarely put the barcode in JSON-LD, but every Shopify store
@@ -840,6 +924,8 @@
     images      : extractImages(imgLimit),
     price       : extractPrice(),
     barcode     : extractBarcode(),
+    brand       : extractBrand(),
+    mpn         : extractMpn(),
     sourceUrl   : location.href,
     extractedAt : new Date().toISOString(),
   };
@@ -853,7 +939,8 @@
         `${product.images.length} images, ` +
         `${product.description.length} desc chars, ` +
         `price ${product.price ? `${product.price.amount} ${product.price.currency ?? '?'}` : '—'}, ` +
-        `barcode ${product.barcode ?? '—'}`
+        `barcode ${product.barcode ?? '—'}, ` +
+        `brand ${product.brand ?? '—'}, mpn ${product.mpn ?? '—'}`
       );
     });
 })();

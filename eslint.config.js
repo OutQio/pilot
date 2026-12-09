@@ -100,8 +100,19 @@ export default [
         // not in popup.js's own context. Mark it as a known global so ESLint
         // doesn't flag it as undefined.
         pasteIntoSalla : 'readonly',
+        // Defined in default_rules.js, loaded before these scripts by
+        // popup.html and options.html.
+        DEFAULT_REWRITE_RULES : 'readonly',
+        effectiveRewriteRules : 'readonly',
       },
     },
     rules: sharedRules,
+  },
+
+  // ── default_rules.js — shared by both extension pages, defines globals
+  {
+    files: ['default_rules.js'],
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'script', globals: globals.browser },
+    rules: { ...sharedRules, 'no-unused-vars': ['warn', { varsIgnorePattern: '^(DEFAULT_REWRITE_RULES|effectiveRewriteRules)$' }] },
   },
 ];

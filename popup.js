@@ -74,6 +74,106 @@ function foreignCurrencyWarning(price) {
     : '';
 }
 
+// ── Salla quality fields ─────────────────────────────────────────────────────
+// Salla scores every product 0–100 and counts these fields in its checklist.
+// Gemini writes them when rewrite is on. Without it (or when it leaves one
+// out) the SEO title and description fall back to the product's own name and
+// description text, which still earns those points. The limits are Salla's
+// own: the SEO inputs have maxlength 70 / 160, the promo title 25. The meta
+// description is held to 155 because Google cuts longer ones in results.
+const SEO_TITLE_MAX = 70;
+const SEO_DESC_MAX  = 155;
+
+// Block tags get a trailing space first, or "<p>A)</p><p>B</p>" reads "A)B".
+function plainText(html = '') {
+  const spaced = String(html).replace(/<\/(?:p|li|h[1-6]|div|tr|td|th|blockquote)>|<br\s*\/?>/gi, '$& ');
+  return new DOMParser().parseFromString(spaced, 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+}
+
+// Titles here are "brand - type - colour": drop whole trailing parts before
+// cutting a word in half.
+function clampTitle(text, max) {
+  let s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  while (s.length > max && s.includes(' - ')) s = s.slice(0, s.lastIndexOf(' - '));
+  return clampAtWord(s, max);
+}
+
+// Why not clampAtWord for the meta description? It stopped mid-sentence
+// («… دون زيادة في»), and Google shows exactly that. End on the last full
+// sentence that fits; only when none does, cut at a word and add "…". A dot
+// counts only when a space or the end follows, so "1.43" isn't a sentence end.
+function clampSentence(text, max) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  let end = -1;
+  for (const m of s.matchAll(/[.!?؟](?=\s|$)/g)) {
+    if (m.index >= max) break;
+    end = m.index;
+  }
+  return end >= max * 0.5 ? s.slice(0, end + 1) : `${clampAtWord(s, max - 1)}…`;
+}
+
+// Description text for the meta description when Gemini didn't write one.
+// The store's rules open the description with the product name in bold,
+// which the SEO title already carries, so skip it.
+function seoDescFromHtml(title, descHtml) {
+  const text = plainText(descHtml);
+  const name = String(title ?? '').replace(/\s+/g, ' ').trim();
+  return name && text.startsWith(name) ? text.slice(name.length).trim() : text;
+}
+
+// Cut at the last space before `max` so a word isn't chopped in half.
+function clampAtWord(text, max) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return (space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s،,.:;\-–]+$/, '');
+}
+
+// "Sony WH-1000XM5 Headphones" → "sony-wh-1000xm5-headphones". An Arabic
+// title with no Latin words gives '' and the URL is left to Salla.
+function toSlug(text) {
+  const s = String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return s.length <= 80 ? s : s.slice(0, 80).replace(/-[^-]*$/, '');
+}
+
+function qualityFields(title, descHtml, ai, promoTitle) {
+  return {
+    seoTitle      : clampTitle(ai?.seoTitle || title, SEO_TITLE_MAX),
+    seoDescription: clampSentence(ai?.seoDescription || seoDescFromHtml(title, descHtml) || title, SEO_DESC_MAX),
+    slug          : toSlug(ai?.slug || title),
+    subtitle      : clampAtWord(ai?.subtitle, 60),
+    promoTitle    : clampAtWord(promoTitle, 25),
+    tags          : [...new Set((ai?.tags ?? []).map(t => clampAtWord(t.replace(/^#+/, ''), 30)).filter(Boolean))].slice(0, 5),
+  };
+}
+
+// ALT text per pasted photo, keyed by its filename (product-N). Gemini writes
+// one per copied photo when rewrite is on; they're matched back by the
+// photo's position in the copied list (originalUrl), so a photo that failed
+// to download doesn't shift the rest. Without Gemini, or for a photo it gave
+// no ALT, the product name stands in, numbered after the cover so no two
+// photos share one. 125 characters is the usual limit.
+function imageAlts(title, images, copiedUrls = [], aiAlts = []) {
+  return Object.fromEntries(images.map((im, i) => {
+    const pos = copiedUrls.indexOf(im.originalUrl);
+    const ai  = clampAtWord(aiAlts[pos >= 0 ? pos : i], 125);
+    const alt = ai || (i === 0 ? clampTitle(title, 125) : `${clampTitle(title, 112)} - صورة ${i + 1}`);
+    return [String(im.filename).replace(/\.[^.]+$/, ''), alt];
+  }));
+}
+
+// Salla's checklist wants 4–5 photos and a real description (worth 12 of the
+// 100 points), so say so right after Copy while the source page is still open.
+function qualityWarnings(data) {
+  const n = data.images?.length ?? 0;
+  return [
+    n < 4 && `📷 ${n} صورة فقط — سلة تحتسب الجودة على 4 إلى 5 صور`,
+    !data.description && '📝 لا يوجد وصف — تخسر 12% من جودة سلة، أضف وصفاً قبل الحفظ',
+  ].filter(Boolean);
+}
+
 function showPreview(data) {
   document.getElementById('previewTitle').textContent = data.title || 'بدون عنوان';
   // Title, price and barcode come from the source page, so they go in via
@@ -133,6 +233,20 @@ const upscaleToggle  = document.getElementById('upscaleToggle');
 const upscaleRow     = document.getElementById('upscaleRow');
 const upscaleBox     = document.getElementById('upscaleBox');
 const upscaleOpts    = document.getElementById('upscaleOpts');
+const upThumbs       = document.getElementById('upThumbs');
+const upThumbsEmpty  = document.getElementById('upThumbsEmpty');
+const upSummary      = document.getElementById('upSummary');
+
+// Keep in sync with UPSCALE_DEFAULTS in options.js (and the fallbacks in
+// background.js's UPSCALE / SIZE_BUDGET).
+const UPSCALE_DEFAULTS     = Object.freeze({ scale: 4, maxOutput: 1600, smallBelow: 800, defaultPick: 'cover', defaultQuality: 'fast' });
+const DEFAULT_MAX_IMAGE_KB = 300;
+let upCfg    = { ...UPSCALE_DEFAULTS };
+// The starting selection from Settings ("which photos start ticked":
+// 'all' | 'cover' | 'small' | 'none'), or null once the user has tapped a
+// thumbnail by hand. Thumbnails finish loading after it is applied, and only
+// 'small' should re-evaluate them when their real size arrives.
+let upPreset = null;
 
 document.getElementById('footerVersion').textContent =
   `pilot ${chrome.runtime.getManifest().version}`;
@@ -141,50 +255,70 @@ document.getElementById('footerVersion').textContent =
 // Initialise on popup open
 // ══════════════════════════════════════════════════════════════════════════════
 async function init() {
-  const { productData, geminiKey, rewriteRules, hub, upscalePrefs } =
-    await chrome.storage.local.get(['productData', 'geminiKey', 'rewriteRules', 'hub', 'upscalePrefs']);
+  const { productData, geminiKey, rewriteRules, hub, upscalePrefs, upscaleSettings, settings } =
+    await chrome.storage.local.get(['productData', 'geminiKey', 'rewriteRules', 'hub', 'upscalePrefs', 'upscaleSettings', 'settings']);
 
+  upCfg = { ...UPSCALE_DEFAULTS, ...upscaleSettings };
   if (productData) {
     showPreview(productData);
     setPasteReady(true);
   }
+  renderUpThumbs(productData?.images ?? []);
 
   // Rewrite toggle: only enabled when BOTH a Gemini key exists AND there are
   // saved rewrite rules. Default-on if the user has enabled rewrite in options;
   // they can flip it per-paste from the popup.
-  const hasRules = !!(rewriteRules && (rewriteRules.titleRules || rewriteRules.descRules || rewriteRules.examples));
+  // Saved rules, or the built-in set from default_rules.js when none are saved.
+  const rules    = effectiveRewriteRules(rewriteRules);
+  const hasRules = !!(rules.titleRules || rules.descRules || rules.examples);
   const canRewrite = !!geminiKey && hasRules;
-  rewriteToggle.checked  = canRewrite && rewriteRules?.enabled !== false;
+  rewriteToggle.checked  = canRewrite && rules.enabled !== false;
   rewriteToggle.disabled = !canRewrite;
-  if (!geminiKey) {
-    rewriteRow.classList.add('disabled');
-    rewriteRow.title = 'أضف مفتاح Gemini في الإعدادات لتفعيل إعادة الكتابة';
-  } else if (!hasRules) {
-    rewriteRow.classList.add('disabled');
-    rewriteRow.title = 'أضف قواعد إعادة الكتابة في الإعدادات لتفعيل هذا الخيار';
-  }
+  // toggle(), not add(): init() runs again when Settings change, and a row
+  // disabled on first load must come back once the key or rules are saved.
+  rewriteRow.classList.toggle('disabled', !canRewrite);
+  rewriteRow.title =
+    !geminiKey ? 'أضف مفتاح Gemini في الإعدادات لتفعيل إعادة الكتابة' :
+    !hasRules  ? 'أضف قواعد إعادة الكتابة في الإعدادات لتفعيل هذا الخيار' :
+                 'تفعيل/إيقاف إعادة كتابة العنوان والوصف بأسلوب متجرك قبل اللصق';
 
-  // Upscale switch: needs the Pilot Hub team key from Settings. The last
-  // choices are remembered under their own 'upscalePrefs' key, so saving the
-  // options page's 'settings' object can never wipe them.
-  const prefs = upscalePrefs ?? {};
+  // Upscale switch: needs the Pilot Hub team key from Settings. Only on/off
+  // is remembered (under 'upscalePrefs'); quality and which photos start
+  // ticked come from the upscale settings every time the popup opens.
   const canUpscale = !!hub?.key;
-  upscaleToggle.checked  = canUpscale && !!prefs.enabled;
+  upscaleToggle.checked  = canUpscale && !!upscalePrefs?.enabled;
   upscaleToggle.disabled = !canUpscale;
-  document.getElementById(prefs.mode === 'all' ? 'upModeAll' : 'upModeSmall').checked = true;
-  document.getElementById(prefs.quality === 'best' ? 'upQBest' : 'upQFast').checked = true;
-  if (!canUpscale) {
-    upscaleRow.classList.add('disabled');
-    upscaleRow.title = 'أضف مفتاح Pilot Hub في الإعدادات لتفعيل تكبير الصور';
-  }
+  document.getElementById(upCfg.defaultQuality === 'best' ? 'upQBest' : 'upQFast').checked = true;
+  const maxKB = settings?.maxImageKB ?? DEFAULT_MAX_IMAGE_KB;
+  // \u2066…\u2069 isolate the Latin bits so "300 KB" doesn't flip to "KB 300"
+  // inside the Arabic sentence.
+  const ltr = t => `\u2066${t}\u2069`;
+  upSummary.textContent =
+    `${ltr(`×${upCfg.scale}`)} حتى ${ltr(`${upCfg.maxOutput}px`)} · حجم الصورة ${maxKB ? `≤ ${ltr(`${maxKB} KB`)}` : 'بدون حد'} ·`;
+  upscaleRow.classList.toggle('disabled', !canUpscale);
+  upscaleRow.title = canUpscale
+    ? 'تكبير الصور بدقة أعلى على الآي ماك (Upscayl) قبل اللصق'
+    : 'أضف مفتاح Pilot Hub في الإعدادات لتفعيل تكبير الصور';
   applyUpscaleToggle();
 }
 init();
 
+// Why listen for changes? A popup was rebuilt every time it opened, so it
+// always saw the latest Settings. The side panel stays open while the user
+// edits Settings in another tab, so re-read them when they're saved.
+// productData and upscalePrefs are left out: this panel writes those itself,
+// and re-running init() would reset the photo picks mid-task.
+const SETTINGS_KEYS = ['geminiKey', 'rewriteRules', 'hub', 'upscaleSettings', 'settings'];
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && SETTINGS_KEYS.some(k => k in changes)) init();
+});
+
 function upscaleChoice() {
   return {
-    mode   : document.querySelector('input[name="upMode"]:checked')?.value    === 'all'  ? 'all'  : 'small',
-    quality: document.querySelector('input[name="upQuality"]:checked')?.value === 'best' ? 'best' : 'fast',
+    quality  : document.querySelector('input[name="upQuality"]:checked')?.value === 'best' ? 'best' : 'fast',
+    scale    : upCfg.scale,
+    maxOutput: upCfg.maxOutput,
+    picks    : [...upThumbs.querySelectorAll('.up-thumb.on')].map(b => b.dataset.url),
   };
 }
 function applyUpscaleToggle() {
@@ -192,14 +326,62 @@ function applyUpscaleToggle() {
   upscaleOpts.hidden = !on;
   upscaleBox.classList.toggle('on', on);
 }
-async function saveUpscalePrefs() {
+upscaleToggle.addEventListener('change', async () => {
   applyUpscaleToggle();
-  await chrome.storage.local.set({ upscalePrefs: { enabled: upscaleToggle.checked, ...upscaleChoice() } });
-}
-upscaleToggle.addEventListener('change', saveUpscalePrefs);
-document.querySelectorAll('input[name="upMode"], input[name="upQuality"]')
-  .forEach(el => el.addEventListener('change', saveUpscalePrefs));
+  await chrome.storage.local.set({ upscalePrefs: { enabled: upscaleToggle.checked } });
+});
 
+// ── Upscale photo picker ──────────────────────────────────────────────────────
+// One thumbnail per copied photo, loaded straight from the source store. Its
+// natural size tells us whether it counts as "small" (upCfg.smallBelow);
+// a photo whose size can't be read is treated as small, since the service
+// worker skips anything that wouldn't actually get bigger anyway.
+function setThumb(btn, on) {
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+function isSmall(btn) {
+  const longest = Number(btn.dataset.longest);
+  return !longest || longest < upCfg.smallBelow;
+}
+function applyUpPreset(name) {
+  upPreset = name;
+  upThumbs.querySelectorAll('.up-thumb').forEach((btn, i) => setThumb(btn,
+    name === 'all' || (name === 'cover' && i === 0) || (name === 'small' && isSmall(btn))));
+}
+function renderUpThumbs(urls) {
+  upThumbs.replaceChildren();
+  upThumbsEmpty.hidden = urls.length > 0;
+  urls.forEach((url, i) => {
+    const btn  = document.createElement('button');
+    const img  = document.createElement('img');
+    const size = document.createElement('span');
+    btn.type = 'button';
+    btn.className   = 'up-thumb';
+    btn.dataset.url = url;
+    btn.title       = `صورة ${i + 1}${i === 0 ? ' (الغلاف)' : ''}`;
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.src = url;
+    size.className   = 'up-size';
+    size.textContent = '…';
+    img.addEventListener('load', () => {
+      const longest = Math.max(img.naturalWidth, img.naturalHeight);
+      btn.dataset.longest = String(longest);
+      size.textContent = `${longest}px`;
+      size.classList.toggle('small', longest < upCfg.smallBelow);
+      if (upPreset === 'small') setThumb(btn, isSmall(btn));
+    });
+    img.addEventListener('error', () => { size.textContent = '؟'; });
+    btn.addEventListener('click', () => {
+      upPreset = null;
+      setThumb(btn, !btn.classList.contains('on'));
+    });
+    btn.append(img, size);
+    upThumbs.append(btn);
+  });
+  applyUpPreset(upCfg.defaultPick);
+}
 document.getElementById('btnSettings').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
 });
@@ -244,6 +426,7 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
     copyBar.show(100, '✅ اكتمل!');
     await chrome.storage.local.set({ productData });
     showPreview(productData);
+    renderUpThumbs(productData.images ?? []);
     setPasteReady(true);
 
     setStatus(
@@ -254,7 +437,10 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
         `📝 الوصف: ${productData.description ? '✓' : '✗'}`,
         `💰 السعر: ${formatPrice(productData.price) || '✗'}`,
         `🏷️ الباركود: ${productData.barcode || '✗'}`,
+        productData.brand && `™️ العلامة التجارية: ${productData.brand}`,
+        productData.mpn && `🔢 الموديل (MPN): ${productData.mpn}`,
         foreignCurrencyWarning(productData.price),
+        ...qualityWarnings(productData),
       ].filter(Boolean).join('\n'),
       'success'
     );
@@ -333,10 +519,12 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     // makes the prompt ~95% smaller than the old extract+rewrite prompt.
     let title = productData.title;
     let description = productData.description;
+    let aiFields = null;   // Gemini's SEO / subtitle / tags, when it ran
     if (rewriteToggle.checked && !rewriteToggle.disabled) {
       pasteBar.show(10, '✍️ Gemini يعيد كتابة المنتج بأسلوب متجرك...');
-      const { geminiKey, rewriteRules } =
+      const { geminiKey, rewriteRules: savedRules } =
         await chrome.storage.local.get(['geminiKey', 'rewriteRules']);
+      const rewriteRules = effectiveRewriteRules(savedRules);
       console.info('[ProductCopier] rewrite request:', {
         hasKey       : !!geminiKey,
         rulesEnabled : !!rewriteRules?.enabled,
@@ -353,6 +541,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
           title       : productData.title,
           description : productData.description,
           sourceUrl   : productData.sourceUrl,
+          imageCount  : productData.images?.length ?? 0,
           apiKey      : geminiKey,
           rewriteRules,
         });
@@ -379,6 +568,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
       } else {
         title = ai.title.trim() || title;
         description = ai.description?.trim() || description;
+        aiFields = ai;
         rewriteOutcome = 'ok';
         console.info('[ProductCopier] rewrite OK — new title:', title.slice(0, 80));
       }
@@ -389,10 +579,15 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     if (productData.images?.length) {
       const { settings } = await chrome.storage.local.get(['settings']);
       const normalize = settings?.normalizeImages !== false;     // default ON
-      const upscale   = upscaleToggle.checked && !upscaleToggle.disabled ? upscaleChoice() : null;
+      const maxKB     = settings?.maxImageKB ?? DEFAULT_MAX_IMAGE_KB;
+      let upscale     = upscaleToggle.checked && !upscaleToggle.disabled ? upscaleChoice() : null;
+      if (upscale && !upscale.picks.length) {
+        upscale     = null;
+        upscaleLine = 'ℹ️ لم تُحدَّد صور للتكبير';
+      }
       pasteBar.show(30,
         upscale
-          ? `⬆️ تكبير الصور على الآي ماك... قد يستغرق دقيقة`
+          ? `⬆️ تكبير ${upscale.picks.length} صورة على الآي ماك... قد يستغرق دقيقة`
           : normalize
             ? `🎨 تجهيز ${productData.images.length} صورة بأسلوب متجرك...`
             : `⬇️ تحميل ${productData.images.length} صورة...`
@@ -402,6 +597,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
         urls     : productData.images,
         normalize,
         upscale,
+        maxKB,
       }) ?? [];
       pasteBar.show(60, `✅ تم تجهيز ${imagesBase64.length} صورة`);
 
@@ -413,12 +609,13 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
         upscaleLine =
           done   ? `⬆️ تم تكبير ${done} صورة` :
           failed ? `⚠️ لم يتم تكبير الصور: ${failed}` :
-                   '⬆️ الصور كبيرة بما يكفي، لم تحتج تكبيراً';
+                   '⬆️ الصور المحددة كبيرة بما يكفي، لم تحتج تكبيراً';
       }
     }
 
     // ── Inject pasteIntoSalla from paste_salla.js then call it ───────────────
     pasteBar.show(75, '📋 جاري لصق البيانات...');
+    const { settings: pasteSettings } = await chrome.storage.local.get(['settings']);
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files : ['paste_salla.js'],
@@ -429,6 +626,10 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
       args  : [title, description, imagesBase64, {
         price  : productData.price?.amount ?? null,
         barcode: productData.barcode ?? null,
+        brand  : productData.brand ?? null,
+        mpn    : productData.mpn ?? null,
+        ...qualityFields(title, description, aiFields, pasteSettings?.promoTitle),
+        imageAlts: imageAlts(title, imagesBase64, productData.images, aiFields?.imageAlts),
       }],
     });
 
@@ -437,7 +638,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     // Build a rewrite-status line that's preserved regardless of paste outcome
     // — so a silent rewrite failure can never hide behind a paste-OK message.
     const rewriteLine =
-      rewriteOutcome === 'ok'      ? '✍️ تم تطبيق إعادة الكتابة' :
+      rewriteOutcome === 'ok'      ? `✍️ تم تطبيق إعادة الكتابة${aiFields?.usedFallback ? ' (بالنموذج الاحتياطي، الأساسي لم يكن متاحاً)' : ''}` :
       rewriteOutcome.startsWith('failed:')
         ? `⚠️ لم تتم إعادة الكتابة: ${rewriteOutcome.slice('failed:'.length)}`
         : '';
@@ -481,6 +682,7 @@ function isSallaTab(url = '') {
 document.getElementById('btnClear').addEventListener('click', async () => {
   await chrome.storage.local.remove(['productData']);
   document.getElementById('preview').classList.remove('on');
+  renderUpThumbs([]);
   setPasteReady(false);
   clearStatus(copyStatus);
   clearStatus(pasteStatus);
