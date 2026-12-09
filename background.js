@@ -3,7 +3,7 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.8.1 (Copy explains pages Chrome blocks)');
+console.info('[ProductCopier] background.js build 5.8.2 (Copy explains pages Chrome blocks)');
 
 // Why a side panel instead of a popup? A popup closes the moment the user
 // clicks the page, so it can't stay open while they move from the source
