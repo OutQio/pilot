@@ -11,6 +11,14 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.8.2] — 2026-12-10
+
+### Changed
+- Developer tooling only — nothing changes in how Pilot works. ESLint 9 → 10
+  and globals 15 → 17 (dev dependencies, lock file regenerated), and the CI
+  workflow's `actions/checkout` and `actions/setup-node` v4 → v7. Replaces
+  Dependabot PRs #19, #21, #22 and #23, which conflicted with each other.
+
 ## [5.8.1] — 2026-12-10
 
 ### Fixed
