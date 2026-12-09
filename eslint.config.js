@@ -1,8 +1,9 @@
 // ESLint flat config for the Product Copier extension.
-// One repo, three different runtime contexts:
+// One repo, four different runtime contexts:
 //   1. background.js                      → MV3 service worker (no DOM, has fetch + chrome.*)
 //   2. content_copy.js / paste_salla.js   → content scripts (have DOM + page globals)
 //   3. popup.js / options.js              → extension pages (DOM + chrome.*)
+//   4. hub/*.mjs                          → Node server on the iMac (Pilot Hub)
 // Each gets its own globals override below.
 
 import globals from 'globals';
@@ -31,6 +32,7 @@ export default [
       'icons/',
       '*.zip',
       '.claude/',
+      'brand/',            // logo generator — Node script, not extension code
     ],
   },
 
@@ -71,6 +73,17 @@ export default [
     rules: sharedRules,
   },
 
+  // ── Pilot Hub — Node server that runs on the iMac, not in Chrome
+  {
+    files: ['hub/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion : 'latest',
+      sourceType  : 'module',
+      globals     : { ...globals.node },
+    },
+    rules: sharedRules,
+  },
+
   // ── extension pages — DOM + chrome.*
   {
     files: ['popup.js', 'options.js'],
@@ -87,8 +100,19 @@ export default [
         // not in popup.js's own context. Mark it as a known global so ESLint
         // doesn't flag it as undefined.
         pasteIntoSalla : 'readonly',
+        // Defined in default_rules.js, loaded before these scripts by
+        // popup.html and options.html.
+        DEFAULT_REWRITE_RULES : 'readonly',
+        effectiveRewriteRules : 'readonly',
       },
     },
     rules: sharedRules,
+  },
+
+  // ── default_rules.js — shared by both extension pages, defines globals
+  {
+    files: ['default_rules.js'],
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'script', globals: globals.browser },
+    rules: { ...sharedRules, 'no-unused-vars': ['warn', { varsIgnorePattern: '^(DEFAULT_REWRITE_RULES|effectiveRewriteRules)$' }] },
   },
 ];

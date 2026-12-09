@@ -24,7 +24,7 @@ jobs:
           node-version: '20'
       - name: Run node --check on every JS file
         run: |
-          for f in background.js content_copy.js popup.js options.js paste_salla.js; do
+          for f in background.js content_copy.js popup.js options.js paste_salla.js default_rules.js; do
             echo "› $f"
             node --check "$f"
           done

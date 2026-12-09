@@ -16,11 +16,11 @@ fully loaded."
 
 ## Step 2 — Run Copy
 Tell them:
-1. Click the extension's puzzle-piece icon → **Product Copier → Salla**
-2. In the popup, click the big purple **نسخ من هذه الصفحة** button
+1. Click the extension's puzzle-piece icon → **Pilot** (it opens in Chrome's side panel)
+2. In the side panel, click the big purple **نسخ من هذه الصفحة** button
 3. Wait for the green "✅ تم النسخ!" message
 
-Ask them: "What does the popup say after the copy finishes? Specifically:
+Ask them: "What does the side panel say after the copy finishes? Specifically:
 - The number of images
 - Whether the description checkmark is ✓ or ✗
 - The product title shown in the preview card"

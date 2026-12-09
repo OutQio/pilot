@@ -2,18 +2,26 @@
 <html dir="rtl" lang="ar">
 <head>
   <meta charset="UTF-8"/>
-  <title>Product Copier → Salla</title>
+  <title>Pilot</title>
   <link rel="stylesheet" href="popup.css"/>
 </head>
 <body>
 
 <div class="header">
   <div class="header-left">
-    <h1>🛍️ Product Copier → Salla</h1>
-    <p>انسخ من أي متجر والصق في سلة</p>
+    <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true">
+      <rect width="512" height="512" rx="116" fill="#111111"/>
+      <path d="M376 136 L136 240 L240 272 L272 376 Z" fill="#C9EF35" stroke="#C9EF35" stroke-width="44" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>بيلوت <span class="latin">pilot</span></h1>
+      <p>من أي متجر إلى سلة</p>
+    </div>
   </div>
   <div class="header-right">
-    <button class="icon-btn" id="btnSettings" title="الإعدادات">⚙️</button>
+    <button class="icon-btn" id="btnSettings" title="الإعدادات" aria-label="الإعدادات">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
   </div>
 </div>
 
@@ -22,7 +30,7 @@
   <!-- STEP 1: COPY -->
   <div class="card">
     <div class="card-header">
-      <span class="card-title">الخطوة ١ — نسخ المنتج</span>
+      <span class="card-title">١ — انسخ المنتج</span>
       <span class="step-badge">COPY</span>
     </div>
     <button id="btnCopy" class="btn btn-copy">
@@ -46,7 +54,7 @@
   <!-- STEP 2: PASTE -->
   <div class="card">
     <div class="card-header">
-      <span class="card-title">الخطوة ٢ — لصق في سلة</span>
+      <span class="card-title">٢ — الصق في سلة</span>
       <span class="step-badge">PASTE</span>
     </div>
     <p class="salla-hint">
@@ -55,13 +63,37 @@
     <label class="rewrite-row" id="rewriteRow" title="تفعيل/إيقاف إعادة كتابة العنوان والوصف بأسلوب متجرك قبل اللصق">
       <span class="rewrite-label">
         <span class="ai-badge">AI</span>
-        ✍️ إعادة كتابة بأسلوب متجرك
+        إعادة كتابة بأسلوب متجرك
       </span>
       <span class="ai-toggle">
         <input type="checkbox" id="rewriteToggle"/>
         <span class="ai-slider"></span>
       </span>
     </label>
+
+    <div class="upscale-box" id="upscaleBox">
+      <label class="rewrite-row upscale-row" id="upscaleRow" title="تكبير الصور بدقة أعلى على الآي ماك (Upscayl) قبل اللصق">
+        <span class="rewrite-label">
+          <span class="ai-badge ai-badge-hd">HD</span>
+          تكبير الصور بدقة أعلى
+        </span>
+        <span class="ai-toggle">
+          <input type="checkbox" id="upscaleToggle"/>
+          <span class="ai-slider"></span>
+        </span>
+      </label>
+      <div class="upscale-opts" id="upscaleOpts" hidden>
+        <div class="up-picks-head">اضغط الصور المراد تكبيرها</div>
+        <div class="up-thumbs" id="upThumbs"></div>
+        <p class="upscale-hint" id="upThumbsEmpty">انسخ منتجاً أولاً لتظهر صوره هنا.</p>
+        <div class="seg" role="radiogroup" aria-label="الجودة">
+          <input type="radio" name="upQuality" id="upQFast" value="fast" checked/><label for="upQFast">سريع</label>
+          <input type="radio" name="upQuality" id="upQBest" value="best"/><label for="upQBest">أعلى جودة</label>
+        </div>
+        <p class="upscale-hint"><span id="upSummary"></span> يتم على الآي ماك عبر Upscayl، من ٢ إلى ٢٠ ثانية للصورة. أبقِ اللوحة مفتوحة حتى ينتهي.</p>
+      </div>
+    </div>
+
     <button id="btnPaste" class="btn btn-paste" disabled>
       <span id="pasteSpinner" class="spinner" aria-hidden="true"></span>
       <span id="pasteIcon">✅</span>
@@ -81,8 +113,9 @@
 
 </div>
 
-<footer class="footer">Product Copier for Salla v5.3</footer>
+<footer class="footer" id="footerVersion">pilot</footer>
 
+<script src="default_rules.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

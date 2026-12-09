@@ -3,7 +3,7 @@
 
 // Keep in sync with the constant in background.js.
 // If you upgrade the Gemini model, change it in both files.
-const GEMINI_MODEL = 'gemini-3-flash-preview';
+const GEMINI_MODEL = 'gemini-3.6-flash';
 
 // ── DOM refs ──────────────────────────────────────────────────────────────────
 const apiKeyInput      = document.getElementById('apiKey');
@@ -15,8 +15,36 @@ const embedDescCheck   = document.getElementById('embedDescImages');
 const normalizeCheck   = document.getElementById('normalizeImages');
 const imgLimitRange    = document.getElementById('imgLimit');
 const imgLimitVal      = document.getElementById('maxImgVal');
+const maxImageKBSelect = document.getElementById('maxImageKB');
+const promoTitleInput  = document.getElementById('promoTitle');
 const btnSaveSettings  = document.getElementById('btnSaveSettings');
 const settingsStatus   = document.getElementById('settingsStatus');
+
+// Pilot Hub
+const hubUrlInput      = document.getElementById('hubUrl');
+const hubKeyInput      = document.getElementById('hubKey');
+const toggleHubEye     = document.getElementById('toggleHubEye');
+const btnSaveHub       = document.getElementById('btnSaveHub');
+const btnTestHub       = document.getElementById('btnTestHub');
+const hubStatus        = document.getElementById('hubStatus');
+
+// Keep in sync with UPSCALE.defaultHubUrl in background.js.
+const DEFAULT_HUB_URL  = 'https://pilot.ranin.dpdns.org';
+
+// Upscale settings (chrome.storage.local.upscaleSettings). Their own key, so
+// neither the hub save nor the performance save can wipe them.
+const upScaleSelect    = document.getElementById('upScale');
+const upMaxOutput      = document.getElementById('upMaxOutput');
+const upSmallBelow     = document.getElementById('upSmallBelow');
+const upDefaultPick    = document.getElementById('upDefaultPick');
+const upDefaultQuality = document.getElementById('upDefaultQuality');
+const btnSaveUpscale   = document.getElementById('btnSaveUpscale');
+const upscaleStatus    = document.getElementById('upscaleStatus');
+
+// Keep in sync with UPSCALE_DEFAULTS in popup.js (and the fallbacks in
+// background.js's UPSCALE / SIZE_BUDGET).
+const UPSCALE_DEFAULTS = Object.freeze({ scale: 4, maxOutput: 1600, smallBelow: 800, defaultPick: 'cover', defaultQuality: 'fast' });
+const DEFAULT_MAX_IMAGE_KB = 300;
 
 // Rewrite rules
 const enableRewrite    = document.getElementById('enableRewrite');
@@ -45,19 +73,31 @@ enableRewrite.addEventListener('change', applyRewriteToggle);
 
 // ── Load saved values ─────────────────────────────────────────────────────────
 async function init() {
-  const { geminiKey, settings, rewriteRules } =
-    await chrome.storage.local.get(['geminiKey', 'settings', 'rewriteRules']);
+  const { geminiKey, settings, rewriteRules, hub, upscaleSettings } =
+    await chrome.storage.local.get(['geminiKey', 'settings', 'rewriteRules', 'hub', 'upscaleSettings']);
 
   if (geminiKey) apiKeyInput.value = geminiKey;
+  hubUrlInput.value = hub?.url || DEFAULT_HUB_URL;
+  if (hub?.key) hubKeyInput.value = hub.key;
 
   const s = settings ?? {};
   embedDescCheck.checked = s.embedDescImages !== false;
   normalizeCheck.checked = s.normalizeImages !== false;
   imgLimitRange.value    = s.imgLimit        ?? 8;
   imgLimitVal.textContent = imgLimitRange.value;
+  maxImageKBSelect.value = String(s.maxImageKB ?? DEFAULT_MAX_IMAGE_KB);
+  promoTitleInput.value  = s.promoTitle ?? '';
+
+  const u = { ...UPSCALE_DEFAULTS, ...upscaleSettings };
+  upScaleSelect.value    = String(u.scale);
+  upMaxOutput.value      = String(u.maxOutput);
+  upSmallBelow.value     = String(u.smallBelow);
+  upDefaultPick.value    = u.defaultPick;
+  upDefaultQuality.value = u.defaultQuality;
 
   // Rewrite rules
-  const r = rewriteRules ?? {};
+  // Saved rules, or the built-in set from default_rules.js when none are saved.
+  const r = effectiveRewriteRules(rewriteRules);
   enableRewrite.checked      = r.enabled    ?? false;
   titleRulesInput.value      = r.titleRules ?? '';
   descRulesInput.value       = r.descRules  ?? '';
@@ -104,9 +144,10 @@ btnTest.addEventListener('click', async () => {
       },
       body    : JSON.stringify({
         contents         : [{ parts: [{ text: 'Reply with the single word OK' }] }],
-        // thinkingBudget: 0 disables Gemini 2.5+ Flash's silent chain-of-thought,
-        // which otherwise eats the entire maxOutputTokens budget on this tiny test.
-        generationConfig : { maxOutputTokens: 20, thinkingConfig: { thinkingBudget: 0 } },
+        // thinkingLevel 'minimal' keeps the model's silent chain-of-thought from
+        // eating the whole maxOutputTokens budget on this tiny test. Same
+        // setting background.js sends to this model (GEMINI_MODELS).
+        generationConfig : { maxOutputTokens: 20, thinkingConfig: { thinkingLevel: 'minimal' } },
       }),
       signal  : AbortSignal.timeout(15_000),
     });
@@ -125,6 +166,54 @@ btnTest.addEventListener('click', async () => {
   }
 });
 
+// ── Pilot Hub: save + test ────────────────────────────────────────────────────
+toggleHubEye.addEventListener('click', () => {
+  hubKeyInput.type = hubKeyInput.type === 'password' ? 'text' : 'password';
+});
+
+function readHubInputs() {
+  const url = (hubUrlInput.value.trim() || DEFAULT_HUB_URL).replace(/\/+$/, '');
+  return { url, key: hubKeyInput.value.trim() };
+}
+
+btnSaveHub.addEventListener('click', async () => {
+  const hub = readHubInputs();
+  if (!/^https?:\/\//.test(hub.url)) return showStatus(hubStatus, '⚠️ العنوان يجب أن يبدأ بـ https://', 'error');
+  if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
+  await chrome.storage.local.set({ hub });
+  showStatus(hubStatus, '✅ تم الحفظ! فعّل «تكبير الصور» من نافذة الإضافة.', 'success');
+});
+
+// Like the Gemini test, a successful test also saves, so one click is enough.
+btnTestHub.addEventListener('click', async () => {
+  const hub = readHubInputs();
+  if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
+  showStatus(hubStatus, '⏳ جاري الاتصال بالآي ماك...', 'info', 20_000);
+  btnTestHub.disabled = true;
+  try {
+    const resp = await fetch(`${hub.url}/health`, {
+      headers : { 'x-pilot-key': hub.key },
+      cache   : 'no-store',
+      signal  : AbortSignal.timeout(15_000),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok || body.status !== 'ok') {
+      showStatus(hubStatus, `❌ الآي ماك لم يستجب (HTTP ${resp.status}). تأكد أنه يعمل ومتصل بالإنترنت.`, 'error', 8000);
+    } else if (!body.keyValid) {
+      showStatus(hubStatus, '❌ مفتاح الفريق غير صحيح.', 'error', 8000);
+    } else if (!body.upscayl) {
+      showStatus(hubStatus, '⚠️ الاتصال يعمل لكن Upscayl غير مثبت على الآي ماك.', 'error', 8000);
+    } else {
+      await chrome.storage.local.set({ hub });
+      showStatus(hubStatus, `✅ متصل! Pilot Hub ${body.version} جاهز. تم الحفظ.`, 'success', 6000);
+    }
+  } catch (e) {
+    showStatus(hubStatus, `❌ تعذّر الاتصال: ${e.name === 'TimeoutError' ? 'انتهت المهلة' : e.message}`, 'error', 8000);
+  } finally {
+    btnTestHub.disabled = false;
+  }
+});
+
 // ── Save performance settings ─────────────────────────────────────────────────
 btnSaveSettings.addEventListener('click', async () => {
   await chrome.storage.local.set({
@@ -132,9 +221,25 @@ btnSaveSettings.addEventListener('click', async () => {
       embedDescImages : embedDescCheck.checked,
       normalizeImages : normalizeCheck.checked,
       imgLimit        : parseInt(imgLimitRange.value, 10),
+      maxImageKB      : parseInt(maxImageKBSelect.value, 10),
+      promoTitle      : promoTitleInput.value.trim().slice(0, 25),
     },
   });
   showStatus(settingsStatus, '✅ تم حفظ الإعدادات!', 'success');
+});
+
+// ── Save upscale settings ─────────────────────────────────────────────────────
+btnSaveUpscale.addEventListener('click', async () => {
+  await chrome.storage.local.set({
+    upscaleSettings: {
+      scale         : parseInt(upScaleSelect.value, 10),
+      maxOutput     : parseInt(upMaxOutput.value, 10),
+      smallBelow    : parseInt(upSmallBelow.value, 10),
+      defaultPick   : upDefaultPick.value,
+      defaultQuality: upDefaultQuality.value,
+    },
+  });
+  showStatus(upscaleStatus, '✅ تم حفظ إعدادات التكبير! تُطبَّق عند فتح النافذة التالية.', 'success');
 });
 
 // ── Save rewrite rules ────────────────────────────────────────────────────────
@@ -145,13 +250,17 @@ btnSaveRewrite.addEventListener('click', async () => {
   const descRules  = descRulesInput.value.trim();
   const examples   = styleExamples.value.trim();
 
-  // Warn if rewrite is enabled but no guidance provided — Gemini will just
-  // rewrite randomly without any rules to follow, which is worse than nothing.
-  if (enableRewrite.checked && !titleRules && !descRules && !examples) {
-    return showStatus(rewriteStatus,
-      '⚠️ أضف قواعد أو أمثلة قبل تفعيل إعادة الكتابة — بدونها لن يعرف Gemini أسلوب متجرك.',
-      'error'
-    );
+  // All three boxes empty = "go back to the built-in rules" (default_rules.js).
+  // Saving the empty set lets effectiveRewriteRules fall back to them, so
+  // Gemini is never left with no rules to follow.
+  if (!titleRules && !descRules && !examples) {
+    await chrome.storage.local.set({
+      rewriteRules: { enabled: enableRewrite.checked, titleRules: '', descRules: '', examples: '' },
+    });
+    titleRulesInput.value = DEFAULT_REWRITE_RULES.titleRules;
+    descRulesInput.value  = DEFAULT_REWRITE_RULES.descRules;
+    styleExamples.value   = DEFAULT_REWRITE_RULES.examples;
+    return showStatus(rewriteStatus, '✅ رجعت القواعد المدمجة في Pilot.', 'success');
   }
 
   await chrome.storage.local.set({
