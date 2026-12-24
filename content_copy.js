@@ -11,7 +11,7 @@
 
   // Build stamp — bump on every change so we can verify in DevTools that
   // Chrome is loading the latest version (no cached service-worker copy).
-  console.info('[ProductCopier] content_copy.js build 5.8.3 (safe description HTML, keeps real photos)');
+  console.info('[ProductCopier] content_copy.js build 5.8.4 (safe description HTML, keeps real photos)');
 
   // ── Selector lists — defined once, used consistently throughout ──────────────
   // Order matters: more specific / higher-quality selectors come first.

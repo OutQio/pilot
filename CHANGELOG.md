@@ -11,6 +11,19 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.8.4] — 2026-12-24
+
+### Changed
+- **Rewrite writes descriptions that sell, following Salla's own
+  description prompt** (Salla merchant tools, prod-desc-001). Gemini now
+  works out internally who buys the product and why, opens with the problem
+  it solves, turns each feature into a benefit and the feeling behind it
+  (FAB), writes concrete, sensory details instead of generic lines,
+  reassures only with what the source says (warranty, origin, returns, box
+  contents) and ends with a clear call to buy. «جودة عالية», «الأفضل»,
+  «منتج رائع» and «نقدّم لكم» are banned, and nothing may be assumed. The
+  store's own rules still decide the structure and the Khaleeji dialect.
+
 ## [5.8.3] — 2026-12-10
 
 ### Fixed
