@@ -11,6 +11,30 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.9.1] — 2026-12-24
+
+### Fixed
+The audit's low-priority list:
+- **Prices with thousands marks.** «1 299» (space, no-break or thin space)
+  read as 1, and «1.299» in a page's price box read as 1.3; both are now
+  1299. Kuwaiti, Bahraini and Omani prices keep three decimals (1.299 KWD),
+  and structured data still treats the dot as a decimal point.
+- **Readable panel.** Text is now 10–12 px instead of 8–10.5 px. The English
+  «COPY» / «PASTE» step badges are gone (the steps are numbered in Arabic),
+  and the panel no longer names the machine or tool («الآي ماك», «Upscayl»,
+  «Gemini») in its progress and hint text.
+- **Hub address must be https**, for saving and for the connection test, so
+  the team key never travels in cleartext.
+- **Hub (1.0.1) skips jobs nobody is waiting for.** A request that Cloudflare
+  already gave up on (524 after 100 s) no longer runs, so one slow upscale
+  doesn't make every job after it late. Needs a redeploy to the iMac.
+- **Panels in two windows stay in sync.** A Copy or Clear in one window's
+  side panel now updates the other's preview and photos, so Paste never
+  pastes a product the panel isn't showing.
+- Barcodes stored as JSON numbers get their lost leading zeros back; a Copy
+  that fails partway no longer hands back the previous product; image logs
+  in the service-worker console show the real source size instead of 0×0.
+
 ## [5.9.0] — 2026-12-24
 
 ### Changed

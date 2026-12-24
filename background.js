@@ -3,7 +3,7 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.9.0 (cover = first photo that downloads)');
+console.info('[ProductCopier] background.js build 5.9.1 (real image sizes in logs)');
 
 // Why a side panel instead of a popup? A popup closes the moment the user
 // clicks the page, so it can't stay open while they move from the source
@@ -279,6 +279,9 @@ async function normalizeImageBlob(input, opts = {}, label = '') {
     octx.imageSmoothingEnabled = true;
     octx.imageSmoothingQuality = 'high';
     octx.drawImage(bitmap, minX, minY, cropW, cropH, dx, dy, drawW, drawH);
+    // Read the size before close(): a closed bitmap reports 0×0, which made
+    // the diagnostic log below useless.
+    const srcSize = `${bitmap.width}×${bitmap.height}`;
     bitmap.close?.();
 
     // ── Encode and return ──
@@ -289,7 +292,7 @@ async function normalizeImageBlob(input, opts = {}, label = '') {
     const fitMode = scale === inner / cropH ? 'height-fit' : 'width-clamped';
     console.info(
       `[ProductCopier] 🎨 normalised ${label || 'image'}: ` +
-      `${bitmap.width}×${bitmap.height} ${input.mimeType.replace('image/','')} (${inKB} KB) → ` +
+      `${srcSize} ${input.mimeType.replace('image/','')} (${inKB} KB) → ` +
       `${o.size}×${o.size} ${o.format.replace('image/','')} (${outKB} KB, q${quality}), ` +
       `crop ${cropW}×${cropH}, draw ${drawW|0}×${drawH|0} (${fitMode}), found=${found}, ${ms}ms`
     );
@@ -531,6 +534,7 @@ async function reencodeAsWebP(input, label = '', maxKB = SIZE_BUDGET.defaultKB) 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bitmap, 0, 0, w, h);
+    const srcSize = `${bitmap.width}×${bitmap.height}`;   // before close(), see above
     bitmap.close?.();
 
     const { blob, quality } = await encodeWithinBudget(c, 'image/webp', maxKB);
@@ -539,7 +543,7 @@ async function reencodeAsWebP(input, label = '', maxKB = SIZE_BUDGET.defaultKB) 
     const outKB = (blob.size / 1024)       | 0;
     console.info(
       `[ProductCopier] 📷 reencoded ${label || 'image'}: ` +
-      `${bitmap.width}×${bitmap.height} ${input.mimeType.replace('image/','')} (${inKB} KB) → ` +
+      `${srcSize} ${input.mimeType.replace('image/','')} (${inKB} KB) → ` +
       `${w}×${h} webp (${outKB} KB, q${quality})${scaled ? ' [scaled to fit cap]' : ''}, ${ms}ms`
     );
     return { base64: await blobToBase64(blob), mimeType: 'image/webp', blob };

@@ -355,11 +355,32 @@ async function applySettings({ first = false, upscaleOn = false } = {}) {
 }
 init();
 
-// productData and upscalePrefs are left out: this panel writes those itself.
+// upscalePrefs is left out: only this panel's own switch writes it.
 const SETTINGS_KEYS = ['geminiKey', 'rewriteRules', 'hub', 'upscaleSettings', 'settings'];
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && SETTINGS_KEYS.some(k => k in changes)) applySettings();
+  if (area !== 'local') return;
+  if (SETTINGS_KEYS.some(k => k in changes)) applySettings();
+  if ('productData' in changes) syncProduct(changes.productData.newValue);
 });
+
+// Why sync the product? Each window has its own side panel, but they share
+// one copied product. A Copy (or Clear) in another window used to leave this
+// panel showing the old preview and photos while Paste read the new product.
+// This panel's own Copy already rendered the same photo list, so an
+// unchanged list is left alone and the picks the user made stay.
+function syncProduct(product) {
+  if (!product) {
+    document.getElementById('preview').classList.remove('on');
+    setPasteReady(false);
+    renderUpThumbs([]);
+    return;
+  }
+  showPreview(product);
+  setPasteReady(true);
+  const shown = [...upThumbs.querySelectorAll('.up-thumb')].map(b => b.dataset.url);
+  const urls  = product.images ?? [];
+  if (shown.length !== urls.length || shown.some((u, i) => u !== urls[i])) renderUpThumbs(urls);
+}
 
 function upscaleChoice() {
   return {
@@ -593,7 +614,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     let description = productData.description;
     let aiFields = null;   // Gemini's SEO / subtitle / tags, when it ran
     if (rewriteToggle.checked && !rewriteToggle.disabled) {
-      pasteBar.show(10, '✍️ Gemini يعيد كتابة المنتج بأسلوب متجرك...');
+      pasteBar.show(10, '✍️ جاري إعادة الكتابة بأسلوب متجرك...');
       const { geminiKey, rewriteRules: savedRules } =
         await chrome.storage.local.get(['geminiKey', 'rewriteRules']);
       const rewriteRules = effectiveRewriteRules(savedRules);
@@ -659,7 +680,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
       }
       pasteBar.show(30,
         upscale
-          ? `⬆️ تكبير ${upscale.picks.length} صورة على الآي ماك... قد يستغرق دقيقة`
+          ? `⬆️ تكبير ${upscale.picks.length} صورة... قد يستغرق دقيقة`
           : normalize
             ? `🎨 تجهيز ${productData.images.length} صورة بأسلوب متجرك...`
             : `⬇️ تحميل ${productData.images.length} صورة...`

@@ -20,7 +20,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.join(HERE, '.env'));
 
@@ -194,7 +194,16 @@ const server = http.createServer(async (req, res) => {
       const kind = sniff(buf);
       if (!kind) { send(res, 415, { error: 'send a JPEG, PNG or WebP image' }); return log(415); }
 
-      const r = await enqueue(() => upscale(buf, kind, { quality, maxDim }));
+      // Why check before starting? Cloudflare gives up on a request after
+      // 100 s (524), so a job queued behind others may have nobody left to
+      // receive it. Running it anyway made every job after it late too, so
+      // one slow upscale cascaded into 524s for the whole team.
+      let gone = false;
+      res.on('close', () => { if (!res.writableFinished) gone = true; });
+      const r = await enqueue(() => {
+        if (gone) throw Object.assign(new Error('client left before the job started'), { status: 499 });
+        return upscale(buf, kind, { quality, maxDim });
+      });
       send(res, 200, r.body, {
         'Content-Type' : r.mime,
         'X-Pilot-From' : `${r.from.w}x${r.from.h}`,
@@ -208,6 +217,7 @@ const server = http.createServer(async (req, res) => {
     log(404);
   } catch (e) {
     const status = e.status || (e.killed ? 504 : 500);
+    if (res.destroyed) return log(status, `client gone: ${e.message}`);
     send(res, status, { error: status === 504 ? 'upscaling took too long' : e.message });
     log(status, (e.stderr || e.message || '').toString().split('\n').slice(-2).join(' '));
   }

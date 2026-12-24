@@ -8,10 +8,13 @@
 
 (function () {
   'use strict';
+  // Cleared first: if anything below throws, the popup would otherwise read
+  // the product from this tab's previous Copy and save it as the new one.
+  window.__copiedProduct = null;
 
   // Build stamp — bump on every change so we can verify in DevTools that
   // Chrome is loading the latest version (no cached service-worker copy).
-  console.info('[ProductCopier] content_copy.js build 5.9.0 (keeps real title parts)');
+  console.info('[ProductCopier] content_copy.js build 5.9.1 (prices with thousands marks, padded barcodes)');
 
   // ── Selector lists — defined once, used consistently throughout ──────────────
   // Order matters: more specific / higher-quality selectors come first.
@@ -717,11 +720,20 @@
   }
 
   // "SAR 1,299.00" / "١٬٢٩٩٫٥٠ ر.س" / 1299 → "1299" / "1299.5"; junk → null.
-  function parsePriceText(raw) {
+  //
+  // `visible` is for prices read off the page rather than structured data.
+  // Schema.org always uses a decimal dot, but shop themes write "1.299" for
+  // 1299 (dot as thousands mark) — except in the 3-decimal currencies
+  // (KWD, BHD, OMR), where "1.299" really is 1.299. Spaces as thousands
+  // marks ("1 299", incl. no-break and thin spaces) used to stop at "1".
+  function parsePriceText(raw, { visible = false } = {}) {
     if (raw == null) return null;
     const s = toAsciiDigits(raw).replace(/٫/g, '.').replace(/٬/g, ',');
-    let num = s.match(/\d[\d.,]*/)?.[0].replace(/[.,]+$/, '');
+    let num = (s.match(/\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:[.,]\d+)?/) ?? s.match(/\d[\d.,]*/))?.[0]
+      .replace(/[ \u00A0\u202F]/g, '').replace(/[.,]+$/, '');
     if (!num) return null;
+    const threeDecimals = ['KWD', 'BHD', 'OMR'].includes(currencyFromText(s));
+    if (visible && !threeDecimals && /^\d{1,3}\.\d{3}$/.test(num)) num = num.replace('.', '');
     const lastDot = num.lastIndexOf('.'), lastComma = num.lastIndexOf(',');
     if (lastDot >= 0 && lastComma >= 0) {
       // Both marks present: whichever comes last is the decimal point.
@@ -733,7 +745,8 @@
       num = num.replace(/\./g, '');                                   // "1.299.000"
     }
     const n = Number(num);
-    return Number.isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : null;
+    // Three decimals, not two: KWD/BHD/OMR prices have fils (1.299 KWD).
+    return Number.isFinite(n) && n > 0 ? String(Math.round(n * 1000) / 1000) : null;
   }
 
   // Currency from visible price text, for sources that don't state it as a code.
@@ -793,7 +806,7 @@
     // D. Visible price box
     for (const sel of PRICE_SELECTORS) {
       const text   = document.querySelector(sel)?.textContent;
-      const amount = parsePriceText(text);
+      const amount = parsePriceText(text, { visible: true });
       if (amount) return { amount, currency: currencyFromText(text) };
     }
     return null;
@@ -812,6 +825,15 @@
   // or a hyphenated ISBN ("978-3-16-148410-0").
   function pickGtin(raw) {
     if (raw == null || typeof raw === 'object') return null;
+    // A barcode stored as a JSON number loses its leading zeros
+    // (UPC 012345678905 → 12345678905); pad back to the GTIN lengths.
+    if (typeof raw === 'number') {
+      // Only codes that lost a few zeros (11+ digits left): padding a short
+      // number like 123 can produce a valid-looking code by chance.
+      const d = String(Math.trunc(raw));
+      if (d.length < 11) return validGtin(d) ? d : null;
+      return [d, d.padStart(12, '0'), d.padStart(13, '0'), d.padStart(14, '0')].find(validGtin) ?? null;
+    }
     const tokens = toAsciiDigits(raw).replace(/(\d)-(?=\d)/g, '$1').match(/\d+/g) ?? [];
     return tokens.find(validGtin) ?? null;
   }
