@@ -11,6 +11,32 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.8.3] — 2026-12-10
+
+### Fixed
+From a full product + code audit:
+- **Tags, brand, photo ALT text and opening the SEO panel now actually run
+  in a real paste.** The paste script ran in Chrome's isolated extension
+  world, where Salla's form components expose none of their properties, so
+  those steps failed silently (text fields still filled via a fallback). It
+  now runs in the page's own world.
+- **Descriptions can't carry code into the Salla admin.** Inline event
+  handlers (`onerror=…`) and `javascript:` links are stripped at Copy and
+  again right before Paste, and the HTML is built in an inert `<template>`.
+- **Copy and Paste can't run twice at once** (double-click, or Copy during a
+  Paste), and saving Settings mid-paste no longer re-enables the button.
+- **Description images no longer crowd out the text Gemini rewrites**, and
+  a description with many embedded images no longer hits Chrome's 10 MB
+  storage limit (`unlimitedStorage`).
+- **Real product photos are no longer thrown away** because their address
+  happens to contain a junk word ("silicone-case" had "icon",
+  "google-pixel" had "pixel"); plain words now match only as whole words.
+  Gallery links to the full-size photo (WooCommerce) no longer count as
+  links to another product.
+- **Long upscales and Gemini retries no longer abort the paste.** The
+  background worker is kept awake while the job runs instead of being
+  stopped by Chrome after ~30 s idle.
+
 ## [5.8.2] — 2026-12-10
 
 ### Changed

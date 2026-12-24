@@ -11,7 +11,7 @@
 
   // Build stamp — bump on every change so we can verify in DevTools that
   // Chrome is loading the latest version (no cached service-worker copy).
-  console.info('[ProductCopier] content_copy.js build 5.8.2 (copies brand + MPN)');
+  console.info('[ProductCopier] content_copy.js build 5.8.3 (safe description HTML, keeps real photos)');
 
   // ── Selector lists — defined once, used consistently throughout ──────────────
   // Order matters: more specific / higher-quality selectors come first.
@@ -119,8 +119,8 @@
   // Lowercased before comparison; matches anywhere in the URL.
   const JUNK_URL_FRAGMENTS = [
     'logo','icon','avatar','favicon','sprite','brand','badge',
-    'blank.','1x1','pixel','placeholder','tracking','captcha','spinner','loader',
-    'rating-','star-','check-','tick-','social-',
+    'blank.','1x1','pixel.gif','tracking-pixel','placeholder','tracking','captcha','spinner',
+    'loader.gif','loading.gif','rating-','star-rating','rating-star','check-','tick-','social-',
     'whatsapp','facebook','twitter','instagram','tiktok','pinterest','snapchat',
     'paypal','visa','mastercard','mada-','apple-pay','google-pay','stcpay',
     // Marketing tiles / promotional banners that often live alongside
@@ -276,13 +276,23 @@
     return { w, h };
   }
 
+  // Why whole words for plain fragments? Matching anywhere threw away real
+  // products: "silicone-case.jpg" contains "icon", "brandy-glass" contains
+  // "brand". A plain word must stand between separators (/ _ - . ? = etc.);
+  // fragments that already carry a separator ('blank.', 'banner_') still
+  // match as substrings.
+  function isJunkMatch(lowerUrl, frag) {
+    if (!/^[a-z0-9]+$/.test(frag)) return lowerUrl.includes(frag);
+    return new RegExp(`(^|[^a-z0-9])${frag}([^a-z0-9]|$)`).test(lowerUrl);
+  }
+
   // Returns false for SVGs, logos, tracking pixels, and anything that doesn't
   // look like a real image URL.
   function isProductImage(url) {
     if (!url || url.startsWith('data:') || url.startsWith('blob:')) return false;
     if (/\.svg(\?|$|#)/i.test(url)) return false;
     const lower = url.toLowerCase();
-    if (JUNK_URL_FRAGMENTS.some(frag => lower.includes(frag))) return false;
+    if (JUNK_URL_FRAGMENTS.some(frag => isJunkMatch(lower, frag))) return false;
     // URL must either have a recognised image extension OR an image CDN pattern
     const hasExt = /\.(jpe?g|png|webp|gif|avif|bmp)(\?|$|#|-)/i.test(url);
     const hasCdn = /cdn[.\-/]|images?[.\-/]|img[.\-/]|media[.\-/]|assets?[.\-/]|content[.\-/]|photos?[.\-/]/i.test(url);
@@ -316,6 +326,10 @@
     try {
       const linkUrl = new URL(href, location.href);
       if (linkUrl.pathname === location.pathname) return false; // same page
+      // A link to an image file is a zoom / lightbox link to the full-size
+      // photo (WooCommerce wraps every gallery image this way), not a
+      // different product.
+      if (/\.(jpe?g|png|webp|gif|avif)(\?|#|$)/i.test(linkUrl.pathname)) return false;
       // Heuristic: pathname looks like a product URL pattern, and is different
       // from the current pathname → it's a recommendation tile.
       if (/\/(p|product|products|item|items|dp|i)\/[^/]+/i.test(linkUrl.pathname)) return true;
@@ -369,7 +383,15 @@
 
       // Clone so we don't mutate the live DOM
       const clone = el.cloneNode(true);
-      clone.querySelectorAll('script,style,iframe,noscript,button,form,input,select,textarea').forEach(n => n.remove());
+      clone.querySelectorAll('script,style,iframe,noscript,button,form,input,select,textarea,object,embed').forEach(n => n.remove());
+      // Why strip attributes too? This HTML is later pasted into the Salla
+      // admin, where an inline handler (<img onerror=…>) or a javascript: link
+      // copied from a hostile page would run in the merchant's session.
+      clone.querySelectorAll('*').forEach(n => {
+        for (const { name, value } of [...n.attributes]) {
+          if (/^on/i.test(name) || /^\s*javascript:/i.test(value)) n.removeAttribute(name);
+        }
+      });
 
       // Resolve lazy-loaded images inside the description
       clone.querySelectorAll('img').forEach(img => {

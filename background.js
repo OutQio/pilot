@@ -3,7 +3,7 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.8.2 (Copy explains pages Chrome blocks)');
+console.info('[ProductCopier] background.js build 5.8.3 (audit fixes: page-world paste, safe HTML, keep-alive)');
 
 // Why a side panel instead of a popup? A popup closes the moment the user
 // clicks the page, so it can't stay open while they move from the source
@@ -126,9 +126,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // Set to false to bypass normalisation and ship the original bytes.
       // msg.upscale is { quality, scale, maxOutput, picks: [urls] } or null.
       // msg.maxKB is the per-photo file-size budget (0 = no limit).
-      fetchImagesBatched(msg.urls, msg.normalize !== false, msg.upscale ?? null, msg.maxKB ?? SIZE_BUDGET.defaultKB)
-        .then(sendResponse)
-        .catch(() => sendResponse([]));
+      {
+        const stop = keepAlive();
+        fetchImagesBatched(msg.urls, msg.normalize !== false, msg.upscale ?? null, msg.maxKB ?? SIZE_BUDGET.defaultKB)
+          .then(sendResponse)
+          .catch(() => sendResponse([]))
+          .finally(stop);
+      }
       return true;   // keep port open for async response
 
     case 'aiExtract':
@@ -140,9 +144,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return true;
 
     case 'aiRewrite':
-      aiRewriteGemini(msg.title, msg.description, msg.sourceUrl, msg.apiKey, msg.rewriteRules, msg.imageCount)
-        .then(sendResponse)
-        .catch(e => sendResponse({ error: e.message }));
+      {
+        const stop = keepAlive();
+        aiRewriteGemini(msg.title, msg.description, msg.sourceUrl, msg.apiKey, msg.rewriteRules, msg.imageCount)
+          .then(sendResponse)
+          .catch(e => sendResponse({ error: e.message }))
+          .finally(stop);
+      }
       return true;
 
     case 'fetchDescriptionImages':
@@ -153,6 +161,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   return false;  // synchronous — no response needed
 });
+
+// ── Keep the service worker alive during long jobs ───────────────────────────
+// Why? Chrome stops an idle MV3 service worker after ~30 s, and waiting on a
+// fetch doesn't count as activity. Upscaling runs photo by photo on the iMac
+// (up to ~100 s each) and Gemini can retry across two models, so the worker
+// could be stopped mid-job — the popup's sendMessage then rejects and the
+// whole paste aborts, text included. Any extension API call resets the idle
+// timer, so ping a cheap one every 20 s until the job settles.
+function keepAlive() {
+  const id = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 20_000);
+  return () => clearInterval(id);
+}
 
 // ── Shared fetch helper ───────────────────────────────────────────────────────
 // Previously: fetchOne() and the inner closure of embedDescImages() each had
@@ -706,7 +726,10 @@ function buildRewriteOnlyPrompt(title, description, sourceUrl, rules, imageCount
     : '';
 
   // Trim very long extracted descriptions so we don't waste tokens on noise.
-  const safeDesc = (description ?? '').slice(0, 4000);
+  // Images go first: with «تضمين صور الوصف» on, each <img> carries a base64
+  // data: URL, so a photo near the top could fill the whole 4000-char window
+  // and leave Gemini no real text to rewrite (it would then make it up).
+  const safeDesc = (description ?? '').replace(/<img\b[^>]*>/gi, '').slice(0, 4000);
 
   // Why ask for ALT text here? It rides on the same call, and Gemini words it
   // from the product name and description like the rest. It can't see the

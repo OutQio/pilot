@@ -119,16 +119,26 @@ async function pasteIntoSalla(titleText, descHtml, imagesBase64, extras) {
       qlEditor.focus();
       try { document.execCommand('selectAll'); } catch { /* not available in all environments */ }
 
+      // Why a <template>, and why strip handlers here as well as at Copy?
+      // A <div>'s innerHTML builds live elements, so an <img onerror=…> runs
+      // the moment it's parsed — inside the Salla admin. Template content is
+      // inert. The HTML may also come from Gemini rather than the scraper,
+      // and Quill parses whatever we hand it, so clean it right before use.
+      const tmp = document.createElement('template');
+      tmp.innerHTML = descHtml;
+      tmp.content.querySelectorAll('script, style, iframe, object, embed').forEach(n => n.remove());
+      tmp.content.querySelectorAll('*').forEach(n => {
+        for (const { name, value } of [...n.attributes]) {
+          if (/^on/i.test(name) || /^\s*javascript:/i.test(value)) n.removeAttribute(name);
+        }
+      });
       // Pre-inject RTL classes for Arabic content.
-      let htmlToInsert = descHtml;
       if (/[\u0600-\u06FF\u0750-\u077F]/.test(descHtml)) {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = descHtml;
-        tmp.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, pre').forEach(el => {
+        tmp.content.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, pre').forEach(el => {
           el.classList.add('ql-direction-rtl', 'ql-align-right');
         });
-        htmlToInsert = tmp.innerHTML;
       }
+      const htmlToInsert = tmp.innerHTML;
 
       // Dispatch the paste event — Quill's handler runs clipboard.convert() on it.
       const dt = new DataTransfer();
