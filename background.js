@@ -3,7 +3,7 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.8.4 (Salla selling rules in the rewrite prompt)');
+console.info('[ProductCopier] background.js build 5.9.0 (cover = first photo that downloads)');
 
 // Why a side panel instead of a popup? A popup closes the moment the user
 // clicks the page, so it can't stay open while they move from the source
@@ -335,11 +335,23 @@ async function fetchImagesBatched(urls, normalize = true, upscale = null, maxKB 
     `budget=${maxKB ? `${maxKB} KB` : 'none'}`
   );
   const out = [];
-  for (let i = 0; i < urls.length; i += LIMITS.imgBatchSize) {
-    const batch   = urls.slice(i, i + LIMITS.imgBatchSize);
+  // Only the cover (first slot in Salla) gets the full template. Why find it
+  // first instead of normalising URL #0 in the batch? When photo #1 failed to
+  // download, no photo got the template and a raw gallery shot became the
+  // cover. So walk the list until one downloads, make that the cover, and
+  // skip the ones that already failed.
+  const rest = urls.map((url, idx) => ({ url, idx }));
+  if (normalize) {
+    while (rest.length) {
+      const { url, idx } = rest.shift();
+      const cover = await fetchProductImage(url, idx, true, up, maxKB).catch(() => null);
+      if (cover) { out.push(cover); break; }
+    }
+  }
+  for (let i = 0; i < rest.length; i += LIMITS.imgBatchSize) {
+    const batch   = rest.slice(i, i + LIMITS.imgBatchSize);
     const settled = await Promise.allSettled(
-      // Only image #0 (the cover / first gallery slot in Salla) gets normalised.
-      batch.map((url, j) => fetchProductImage(url, i + j, normalize && (i + j) === 0, up, maxKB))
+      batch.map(({ url, idx }) => fetchProductImage(url, idx, false, up, maxKB))
     );
     settled.forEach(r => { if (r.status === 'fulfilled' && r.value) out.push(r.value); });
   }

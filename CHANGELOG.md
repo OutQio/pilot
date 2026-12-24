@@ -11,6 +11,38 @@ and echoed in the build stamps at the top of `background.js` and
 
 ---
 
+## [5.9.0] — 2026-12-24
+
+### Changed
+From the product audit's "should fix" list:
+- **Short paste message.** A paste now shows a headline plus only the lines
+  that need action (warnings, errors); everything else folds under
+  «التفاصيل». Developer terms in it («s-input», «shadow DOM», «.ql-editor»)
+  are replaced with plain Arabic. The Copy message keeps only warnings — the
+  preview badges already show photos, description, price, barcode, and now
+  brand and MPN too.
+- **Visible reasons.** A disabled switch says why right under it (no Gemini
+  key, no rules, no team key) with a link to Settings, and Paste says to
+  copy a product first. These used to be hover tooltips only.
+- **Settings no longer wipe choices.** Saving Settings while the panel is
+  open used to clear the photo picks and reset the rewrite switch; now only
+  what Settings control changes.
+- **Settings page:** a section with unsaved edits is marked «غير محفوظ» and
+  leaving the page asks first; error messages stay until the next action;
+  it uses the Pilot colours like the panel; Save comes first in each button
+  row; the 👁 no longer covers the start of a key; the rules boxes stay
+  editable when rewrite is off. The Gemini and rewrite cards now describe
+  paste-time rewriting (Copy hasn't used Gemini since 5.3.0), and «النافذة»
+  wording is now «لوحة Pilot».
+
+### Fixed
+- **Titles keep their real parts.** A trailing «- …» part is cut only when
+  it names the store (og:site_name or the domain), so «iPhone 13 - 256GB»
+  and «براند - نوع - لون» stay whole.
+- **The cover always gets the template.** If photo #1 fails to download,
+  the first photo that does becomes the cover and gets the white square
+  template, instead of a raw gallery shot.
+
 ## [5.8.4] — 2026-12-24
 
 ### Changed

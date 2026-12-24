@@ -59,7 +59,8 @@ on the iMac that runs Upscayl.
    `background.js`.
 3. **Cover image (#1) gets full normalisation. Gallery images (#2..N) get
    only WebP re-encoding (no crop, no resize beyond a 2000 px dim cap).** This
-   is enforced in `fetchImagesBatched` via `normalize && (i + j) === 0`. Don't
+   is enforced in `fetchImagesBatched`: the first photo that downloads is the
+   cover (fetched alone with normalise on), the rest go in batches with it off. Don't
    regress this — full normalisation on lifestyle / detail shots destroys them.
    The per-photo file-size cap (`settings.maxImageKB`, `SIZE_BUDGET` in
    `background.js`) only lowers WebP quality, never dimensions, for this reason.
@@ -261,9 +262,9 @@ X" — don't ask "where does that go?", just go there.
   `size`, `paddingPct`, `bg`, `format`, `quality`, `bgThreshold`,
   `alphaThreshold`. Tweak in place.
 - Gallery dim cap: `REENCODE_MAX_DIM` constant near `reencodeAsWebP`.
-- Cover-only vs all-images: the `normalize && (i + j) === 0` check in
-  `fetchImagesBatched` enforces "first image only". Drop the
-  `(i + j) === 0` condition to apply to all.
+- Cover-only vs all-images: `fetchImagesBatched` normalises only the cover
+  (first photo that downloads); pass `normalize` to the batch call too to
+  apply it to all.
 
 ### Tune the rewrite prompt or rules
 - **Prompt scaffolding:** `buildRewriteOnlyPrompt` in `background.js`.

@@ -56,11 +56,37 @@ const btnSaveRewrite   = document.getElementById('btnSaveRewrite');
 const rewriteStatus    = document.getElementById('rewriteStatus');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+// Why do errors stay? A failed save or key test that vanished after a few
+// seconds was easy to miss; it now stays until the next action in that
+// section. Success and progress still clear on their own. A success also
+// means the section's changes are saved.
 function showStatus(el, msg, type, durationMs = 4000) {
+  clearTimeout(el._hideTimer);
   el.textContent = msg;
   el.className   = `status show ${type}`;
-  setTimeout(() => { el.className = 'status'; }, durationMs);
+  if (type !== 'error') el._hideTimer = setTimeout(() => { el.className = 'status'; }, durationMs);
+  if (type === 'success') markSaved(el.closest('.section'));
 }
+
+// ── Unsaved changes ───────────────────────────────────────────────────────────
+// Settings has a Save button per section, and a changed field used to be lost
+// silently when the tab closed. Editing a field marks its section; saving it
+// clears the mark; leaving with a marked section asks first.
+const dirtySections = new Set();
+function markSaved(section) {
+  if (!section) return;
+  dirtySections.delete(section);
+  section.classList.remove('dirty');
+}
+document.addEventListener('input', e => {
+  const section = e.target.closest?.('.section');
+  if (!section?.querySelector('.btn-primary')) return;
+  dirtySections.add(section);
+  section.classList.add('dirty');
+});
+window.addEventListener('beforeunload', e => {
+  if (dirtySections.size) e.preventDefault();
+});
 
 const GEMINI_ENDPOINT =
   `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
@@ -181,7 +207,7 @@ btnSaveHub.addEventListener('click', async () => {
   if (!/^https?:\/\//.test(hub.url)) return showStatus(hubStatus, '⚠️ العنوان يجب أن يبدأ بـ https://', 'error');
   if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
   await chrome.storage.local.set({ hub });
-  showStatus(hubStatus, '✅ تم الحفظ! فعّل «تكبير الصور» من نافذة الإضافة.', 'success');
+  showStatus(hubStatus, '✅ تم الحفظ! فعّل «تكبير الصور» من لوحة Pilot.', 'success');
 });
 
 // Like the Gemini test, a successful test also saves, so one click is enough.
@@ -239,7 +265,7 @@ btnSaveUpscale.addEventListener('click', async () => {
       defaultQuality: upDefaultQuality.value,
     },
   });
-  showStatus(upscaleStatus, '✅ تم حفظ إعدادات التكبير! تُطبَّق عند فتح النافذة التالية.', 'success');
+  showStatus(upscaleStatus, '✅ تم حفظ إعدادات التكبير! تُطبَّق فوراً في لوحة Pilot.', 'success');
 });
 
 // ── Save rewrite rules ────────────────────────────────────────────────────────

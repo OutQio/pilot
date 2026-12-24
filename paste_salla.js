@@ -82,7 +82,7 @@ async function pasteIntoSalla(titleText, descHtml, imagesBase64, extras) {
       titleOk = true;
       log.push('✅ العنوان: تم');
     } else {
-      log.push('⚠️ لم يُعثر على s-input للعنوان');
+      log.push('⚠️ لم يُعثر على حقل اسم المنتج — هل أنت في صفحة إضافة منتج؟');
     }
   } catch (e) { log.push(`❌ العنوان: ${e.message}`); }
 
@@ -172,7 +172,7 @@ async function pasteIntoSalla(titleText, descHtml, imagesBase64, extras) {
       descOk = true;
       log.push('✅ الوصف: تم');
     } else {
-      log.push('⚠️ لم يُعثر على .ql-editor للوصف');
+      log.push('⚠️ لم يُعثر على حقل الوصف — الصق الوصف يدوياً');
     }
   } catch (e) { log.push(`❌ الوصف: ${e.message}`); }
 
@@ -197,7 +197,7 @@ async function pasteIntoSalla(titleText, descHtml, imagesBase64, extras) {
       });
 
       if (!files.length) {
-        log.push('⚠️ تعذر تحويل بيانات الصور إلى ملفات');
+        log.push('⚠️ تعذّر تجهيز الصور — ارفعها يدوياً');
       } else {
         const fileInput = document.querySelector('s-uploader')
                             ?.shadowRoot
@@ -220,7 +220,7 @@ async function pasteIntoSalla(titleText, descHtml, imagesBase64, extras) {
           imagesOk = true;
           log.push(`✅ الصور (${files.length}): تم`);
         } else {
-          log.push('⚠️ لم يُعثر على s-uploader أو file input في shadow DOM');
+          log.push('⚠️ لم يُعثر على مكان رفع الصور — ارفعها يدوياً');
         }
       }
     }
