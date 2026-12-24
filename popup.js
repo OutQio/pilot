@@ -59,6 +59,25 @@ function setStatus(el, msg, type) {
 }
 function clearStatus(el) { el.className = 'status'; }
 
+// Why fold the detail? A paste reports 15–20 lines, mostly ✅. Staff need the
+// headline and whatever they must fix by hand; the rest stays one tap away
+// under «التفاصيل». Built with textContent (the lines include scraped text).
+function setStatusWithDetails(el, lines, details, type) {
+  setStatus(el, lines.filter(Boolean).join('\n'), type);
+  const rest = details.filter(Boolean);
+  if (!rest.length) return;
+  const box     = document.createElement('details');
+  const summary = document.createElement('summary');
+  const body    = document.createElement('div');
+  summary.textContent = `التفاصيل (${rest.length})`;
+  body.textContent    = rest.join('\n');
+  box.append(summary, body);
+  el.append(box);
+}
+
+// Lines the user has to act on: warnings and errors.
+const needsAction = line => /^(⚠️|❌)/.test(line);
+
 // "129 ر.س" for riyals, "12.99 USD" for other currencies, "129" when the
 // source page didn't say.
 function formatPrice(price) {
@@ -180,11 +199,14 @@ function showPreview(data) {
   // textContent rather than the innerHTML string below.
   const badges = document.getElementById('previewBadges');
   badges.innerHTML  =
-    `<span class="pbadge pbadge-blue">📷 ${data.images?.length ?? 0} صورة</span>` +
-    `<span class="pbadge pbadge-green">📝 ${data.description ? 'وصف ✓' : 'لا وصف'}</span>` +
-    (data.aiExtracted  ? '<span class="pbadge pbadge-purple">🤖 AI</span>'   : '') +
-    (data.aiRewritten  ? '<span class="pbadge pbadge-orange">✍️ مُعاد كتابته</span>' : '');
-  for (const text of [data.price && `💰 ${formatPrice(data.price)}`, data.barcode && `🏷️ ${data.barcode}`]) {
+    `<span class="pbadge">📷 ${data.images?.length ?? 0} صورة</span>` +
+    `<span class="pbadge">📝 ${data.description ? 'وصف ✓' : 'لا وصف'}</span>`;
+  for (const text of [
+    data.price   && `💰 ${formatPrice(data.price)}`,
+    data.barcode && `🏷️ ${data.barcode}`,
+    data.brand   && `™️ ${data.brand}`,
+    data.mpn     && `🔢 ${data.mpn}`,
+  ]) {
     if (!text) continue;
     const span = document.createElement('span');
     span.className   = 'pbadge';
@@ -203,6 +225,7 @@ let working = false;
 
 function setPasteReady(hasData) {
   document.getElementById('btnPaste').disabled        = working || !hasData;
+  document.getElementById('pasteHint').hidden         = hasData;
   document.getElementById('btnClear').style.display   = hasData ? 'block' : 'none';
 }
 
@@ -261,63 +284,81 @@ document.getElementById('footerVersion').textContent =
 // ══════════════════════════════════════════════════════════════════════════════
 // Initialise on popup open
 // ══════════════════════════════════════════════════════════════════════════════
+// Why two steps? The side panel stays open while Settings are edited in
+// another tab. init() loads the copied product once; applySettings() runs on
+// load and again whenever Settings are saved, and only changes what Settings
+// control — the photo picks and the per-paste switches the user has set stay.
 async function init() {
-  const { productData, geminiKey, rewriteRules, hub, upscalePrefs, upscaleSettings, settings } =
-    await chrome.storage.local.get(['productData', 'geminiKey', 'rewriteRules', 'hub', 'upscalePrefs', 'upscaleSettings', 'settings']);
-
+  const { productData, upscalePrefs, upscaleSettings } =
+    await chrome.storage.local.get(['productData', 'upscalePrefs', 'upscaleSettings']);
   upCfg = { ...UPSCALE_DEFAULTS, ...upscaleSettings };
-  if (productData) {
-    showPreview(productData);
-    setPasteReady(true);
-  }
-  renderUpThumbs(productData?.images ?? []);
-
-  // Rewrite toggle: only enabled when BOTH a Gemini key exists AND there are
-  // saved rewrite rules. Default-on if the user has enabled rewrite in options;
-  // they can flip it per-paste from the popup.
-  // Saved rules, or the built-in set from default_rules.js when none are saved.
-  const rules    = effectiveRewriteRules(rewriteRules);
-  const hasRules = !!(rules.titleRules || rules.descRules || rules.examples);
-  const canRewrite = !!geminiKey && hasRules;
-  rewriteToggle.checked  = canRewrite && rules.enabled !== false;
-  rewriteToggle.disabled = !canRewrite;
-  // toggle(), not add(): init() runs again when Settings change, and a row
-  // disabled on first load must come back once the key or rules are saved.
-  rewriteRow.classList.toggle('disabled', !canRewrite);
-  rewriteRow.title =
-    !geminiKey ? 'أضف مفتاح Gemini في الإعدادات لتفعيل إعادة الكتابة' :
-    !hasRules  ? 'أضف قواعد إعادة الكتابة في الإعدادات لتفعيل هذا الخيار' :
-                 'تفعيل/إيقاف إعادة كتابة العنوان والوصف بأسلوب متجرك قبل اللصق';
-
-  // Upscale switch: needs the Pilot Hub team key from Settings. Only on/off
-  // is remembered (under 'upscalePrefs'); quality and which photos start
-  // ticked come from the upscale settings every time the popup opens.
-  const canUpscale = !!hub?.key;
-  upscaleToggle.checked  = canUpscale && !!upscalePrefs?.enabled;
-  upscaleToggle.disabled = !canUpscale;
   document.getElementById(upCfg.defaultQuality === 'best' ? 'upQBest' : 'upQFast').checked = true;
+  if (productData) showPreview(productData);
+  setPasteReady(!!productData);
+  renderUpThumbs(productData?.images ?? []);
+  await applySettings({ first: true, upscaleOn: !!upscalePrefs?.enabled });
+}
+
+// Shows `msg` under a disabled control with a link to Settings, or hides it.
+function setHint(el, msg) {
+  el.hidden = !msg;
+  el.replaceChildren();
+  if (!msg) return;
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'hint-link';
+  link.textContent = 'افتح الإعدادات';
+  link.addEventListener('click', () => chrome.runtime.openOptionsPage());
+  el.append(`${msg} `, link);
+}
+
+async function applySettings({ first = false, upscaleOn = false } = {}) {
+  const { geminiKey, rewriteRules, hub, upscaleSettings, settings } =
+    await chrome.storage.local.get(['geminiKey', 'rewriteRules', 'hub', 'upscaleSettings', 'settings']);
+
+  // Rewrite: needs a Gemini key and rules (saved, or the built-in set from
+  // default_rules.js). Starts as Settings say; after that the user's choice
+  // stays, unless the switch just became unavailable or available.
+  const rules      = effectiveRewriteRules(rewriteRules);
+  const hasRules   = !!(rules.titleRules || rules.descRules || rules.examples);
+  const canRewrite = !!geminiKey && hasRules;
+  const wasOff     = rewriteToggle.disabled;
+  rewriteToggle.disabled = !canRewrite;
+  if (first || wasOff || !canRewrite) rewriteToggle.checked = canRewrite && rules.enabled !== false;
+  rewriteRow.classList.toggle('disabled', !canRewrite);
+  setHint(document.getElementById('rewriteHint'),
+    !geminiKey ? 'إعادة الكتابة تحتاج مفتاح Gemini.' :
+    !hasRules  ? 'إعادة الكتابة تحتاج قواعد متجرك.' : '');
+
+  // Upscale: needs the Pilot Hub team key. Only on/off is remembered.
+  const canUpscale = !!hub?.key;
+  const upWasOff   = upscaleToggle.disabled;
+  upscaleToggle.disabled = !canUpscale;
+  if (first || upWasOff || !canUpscale) upscaleToggle.checked = canUpscale && (first ? upscaleOn : upscaleToggle.checked);
+  upscaleRow.classList.toggle('disabled', !canUpscale);
+  setHint(document.getElementById('upscaleHint'), canUpscale ? '' : 'تكبير الصور يحتاج مفتاح الفريق.');
+
+  // A new "what counts as small" re-labels the photos already shown without
+  // re-rendering them, so the picks stay.
+  upCfg = { ...UPSCALE_DEFAULTS, ...upscaleSettings };
+  upThumbs.querySelectorAll('.up-thumb').forEach(btn => {
+    const longest = Number(btn.dataset.longest);
+    if (longest) btn.querySelector('.up-size')?.classList.toggle('small', longest < upCfg.smallBelow);
+  });
   const maxKB = settings?.maxImageKB ?? DEFAULT_MAX_IMAGE_KB;
   // \u2066…\u2069 isolate the Latin bits so "300 KB" doesn't flip to "KB 300"
   // inside the Arabic sentence.
   const ltr = t => `\u2066${t}\u2069`;
   upSummary.textContent =
     `${ltr(`×${upCfg.scale}`)} حتى ${ltr(`${upCfg.maxOutput}px`)} · حجم الصورة ${maxKB ? `≤ ${ltr(`${maxKB} KB`)}` : 'بدون حد'} ·`;
-  upscaleRow.classList.toggle('disabled', !canUpscale);
-  upscaleRow.title = canUpscale
-    ? 'تكبير الصور بدقة أعلى على الآي ماك (Upscayl) قبل اللصق'
-    : 'أضف مفتاح Pilot Hub في الإعدادات لتفعيل تكبير الصور';
   applyUpscaleToggle();
 }
 init();
 
-// Why listen for changes? A popup was rebuilt every time it opened, so it
-// always saw the latest Settings. The side panel stays open while the user
-// edits Settings in another tab, so re-read them when they're saved.
-// productData and upscalePrefs are left out: this panel writes those itself,
-// and re-running init() would reset the photo picks mid-task.
+// productData and upscalePrefs are left out: this panel writes those itself.
 const SETTINGS_KEYS = ['geminiKey', 'rewriteRules', 'hub', 'upscaleSettings', 'settings'];
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && SETTINGS_KEYS.some(k => k in changes)) init();
+  if (area === 'local' && SETTINGS_KEYS.some(k => k in changes)) applySettings();
 });
 
 function upscaleChoice() {
@@ -442,20 +483,13 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
     renderUpThumbs(productData.images ?? []);
     setPasteReady(true);
 
+    // Photos, description, price and barcode already show as badges in the
+    // preview right below, so the message keeps only what needs attention.
+    const copyWarnings = [foreignCurrencyWarning(productData.price), ...qualityWarnings(productData)].filter(Boolean);
     setStatus(
       copyStatus,
-      [
-        '✅ تم النسخ!',
-        `📷 ${productData.images?.length ?? 0} صورة`,
-        `📝 الوصف: ${productData.description ? '✓' : '✗'}`,
-        `💰 السعر: ${formatPrice(productData.price) || '✗'}`,
-        `🏷️ الباركود: ${productData.barcode || '✗'}`,
-        productData.brand && `™️ العلامة التجارية: ${productData.brand}`,
-        productData.mpn && `🔢 الموديل (MPN): ${productData.mpn}`,
-        foreignCurrencyWarning(productData.price),
-        ...qualityWarnings(productData),
-      ].filter(Boolean).join('\n'),
-      'success'
+      ['✅ تم النسخ!', ...copyWarnings].join('\n'),
+      copyWarnings.length ? 'warn' : 'success'
     );
 
   } catch (err) {
@@ -695,9 +729,12 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     const tone     = result?.success
       ? (rewriteOutcome.startsWith('failed:') || upscaleLine.startsWith('⚠️') || currencyLine ? 'warn' : 'success')
       : 'warn';
-    setStatus(
+    const log = String(result?.message ?? '').split('\n').filter(Boolean);
+    const todo = log.filter(needsAction);
+    setStatusWithDetails(
       pasteStatus,
-      [headLine, rewriteLine, upscaleLine, currencyLine, result?.message].filter(Boolean).join('\n'),
+      [headLine, rewriteLine, upscaleLine, currencyLine, ...todo],
+      log.filter(l => !needsAction(l)),
       tone
     );
 

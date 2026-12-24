@@ -11,7 +11,7 @@
 
   // Build stamp — bump on every change so we can verify in DevTools that
   // Chrome is loading the latest version (no cached service-worker copy).
-  console.info('[ProductCopier] content_copy.js build 5.8.4 (safe description HTML, keeps real photos)');
+  console.info('[ProductCopier] content_copy.js build 5.9.0 (keeps real title parts)');
 
   // ── Selector lists — defined once, used consistently throughout ──────────────
   // Order matters: more specific / higher-quality selectors come first.
@@ -346,17 +346,30 @@
   }
 
   // Strip a trailing " - Site Name" / " | Site Name" / " :: Site Name" suffix.
-  // Applied to every title source so the store name doesn't pollute the output
-  // regardless of whether the title came from an h1 selector or a meta fallback.
   //
-  // Safety gate: only return the stripped version if it kept >= 40% of the
-  // original AND is still at least 3 chars long. This prevents mangling
-  // legitimate product names that contain a hyphen, e.g. "iPhone 13 - 256GB".
-  function stripSiteSuffix(t) {
+  // Why only when the tail names the store? Cutting any last " - part" ate
+  // real title parts: "iPhone 13 - 256GB" lost its capacity and Salla titles
+  // ("brand - type - colour") lost the colour. The store name comes from
+  // og:site_name / application-name or the domain ("mokab" for mokab.com).
+  // document.title is the one source that nearly always ends in the store
+  // name, so it alone keeps the general rule (`generic`), still capped so
+  // at least 40% of the title survives.
+  function siteNames() {
+    const metas = ['meta[property="og:site_name"]', 'meta[name="application-name"]']
+      .map(sel => document.querySelector(sel)?.content?.trim().toLowerCase())
+      .filter(Boolean);
+    const host = location.hostname.replace(/^www\./, '').split('.')[0].toLowerCase();
+    return [...metas, host].filter(n => n.length >= 2);
+  }
+
+  function stripSiteSuffix(t, { generic = false } = {}) {
     if (!t) return '';
     const original = t.trim();
-    const stripped = original.replace(/\s*[-|–—:]+\s*[^-|–—:]{2,60}\s*$/, '').trim();
-    if (stripped.length >= 3 && stripped.length >= original.length * 0.4) return stripped;
+    const m = original.match(/^(.*?)\s*[-|–—:]+\s*([^-|–—:]{2,60})\s*$/);
+    if (!m || m[1].trim().length < 3) return original;
+    const tail = m[2].trim().toLowerCase();
+    const namesStore = siteNames().some(n => tail.includes(n) || n.includes(tail));
+    if (namesStore || (generic && m[1].trim().length >= original.length * 0.4)) return m[1].trim();
     return original;
   }
 
@@ -372,7 +385,7 @@
     if (og?.length > 2) return stripSiteSuffix(og);
     const tw = document.querySelector('meta[name="twitter:title"]')?.content?.trim();
     if (tw?.length > 2) return stripSiteSuffix(tw);
-    return stripSiteSuffix(document.title);
+    return stripSiteSuffix(document.title, { generic: true });
   }
 
   // ── 2. DESCRIPTION ────────────────────────────────────────────────────────────

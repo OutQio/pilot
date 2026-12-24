@@ -23,8 +23,8 @@
   <div class="section">
     <div class="section-title">🤖 تكامل Google Gemini AI</div>
     <div class="feature-card">
-      <h3><span class="g-badge">Gemini</span>استخراج ذكي بـ Gemini Flash</h3>
-      <p>يحلل الصفحة بالكامل ويحدد العنوان والوصف والصور بدقة من أي متجر.</p>
+      <h3><span class="g-badge">Gemini</span>إعادة كتابة ذكية عند اللصق</h3>
+      <p>النسخ يقرأ المنتج من الصفحة مباشرة. عند اللصق، إذا فعّلت «إعادة كتابة بأسلوب متجرك»، يكتب Gemini العنوان والوصف وحقول SEO والوسوم ونصوص ALT بالعربية.</p>
     </div>
     <label for="apiKey">مفتاح Google Gemini API</label>
     <p class="hint">
@@ -126,9 +126,9 @@
     <div class="feature-card">
       <h3>كيف يعمل هذا؟</h3>
       <p>
-        عند تفعيل هذا الخيار مع Gemini، يقوم الذكاء الاصطناعي في نفس الطلب بـ:
-        استخراج بيانات المنتج، ترجمتها للعربية، ثم إعادة كتابة العنوان والوصف
-        بأسلوب متجرك مع تحسين SEO العربي.
+        عند اللصق مع تفعيل إعادة الكتابة، يأخذ Gemini العنوان والوصف المنسوخين،
+        يترجمهما للعربية إن لزم، ثم يعيد كتابتهما وفق القواعد والأمثلة أدناه
+        مع تحسين SEO العربي. القواعد المدمجة في Pilot تُستخدم إذا تركت الحقول فارغة.
       </p>
     </div>
 
@@ -148,7 +148,7 @@
       <textarea id="descRules" class="rules-textarea" rows="4"
         placeholder="مثال: ابدأ بجملة تسويقية قصيرة لا تتجاوز سطرين. ثم قائمة نقطية بأبرز 4-5 مميزات. أنهِ بفقرة قصيرة عن مناسبة المنتج. لا تذكر أسعاراً أو مقارنات بمتاجر أخرى."></textarea>
 
-      <label for="styleExamples" style="margin-top:14px">أمثلة من متجرك <span style="font-weight:400;color:#718096">(2-3 أمثلة تساعد Gemini على فهم أسلوبك)</span></label>
+      <label for="styleExamples" style="margin-top:14px">أمثلة من متجرك <span style="font-weight:400;color:var(--mute)">(2-3 أمثلة تساعد Gemini على فهم أسلوبك)</span></label>
       <p class="hint">الصق عنواناً ووصفاً حقيقيين من متجرك. كلما كانت الأمثلة أوضح، كانت النتائج أدق.</p>
       <textarea id="styleExamples" class="rules-textarea" rows="8"
         placeholder="مثال ١:

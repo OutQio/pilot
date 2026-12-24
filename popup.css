@@ -151,7 +151,16 @@ input:focus-visible + .ai-slider { outline: 2px solid var(--black); outline-offs
 }
 .seg input:checked + label { background: var(--black); color: var(--lime); border-color: var(--black); font-weight: 700; }
 .seg input:focus-visible + label { outline: 2px solid var(--black); outline-offset: 1px; }
-.upscale-hint { font-size: 10px; color: var(--mute); line-height: 1.5; }
+.upscale-hint { font-size: 11px; color: var(--mute); line-height: 1.5; }
+/* Visible reason under a disabled control (popup.js setHint), so it isn't
+   hidden in a hover tooltip. */
+.row-hint { font-size: 11px; color: var(--mute); line-height: 1.5; margin: -4px 2px 9px; }
+.row-hint[hidden] { display: none; }
+.hint-link {
+  font: inherit; font-weight: 700; color: var(--text); background: none; border: 0; padding: 0;
+  cursor: pointer; text-decoration: underline; text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px; text-underline-offset: 2px;
+}
 
 /* Photo picker: tap a thumbnail to (de)select it for upscaling. Selected =
    pink ring + tick; the size label turns pink when the photo counts as small. */
@@ -251,6 +260,10 @@ input:focus-visible + .ai-slider { outline: 2px solid var(--black); outline-offs
 .status.success { background: #F4FBDD; border-color: var(--lime); }
 .status.warn    { background: #FFF8E6; border-color: #F2C14E; }
 .status.error   { background: #FFF0F6; border-color: var(--pink); color: #8A0F4D; }
+/* Folded detail under a paste result (setStatusWithDetails). */
+.status details { margin-top: 6px; }
+.status summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--mute); }
+.status details > div { margin-top: 4px; font-size: 11px; color: var(--mute); white-space: pre-line; }
 
 /* ── Preview card ── */
 .preview {
@@ -264,8 +277,6 @@ input:focus-visible + .ai-slider { outline: 2px solid var(--black); outline-offs
 .preview-title        { font-size: 12px; font-weight: 700; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview-badges       { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .pbadge               { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 10px; font-weight: 600; background: var(--paper); border: 1px solid var(--line); }
-.pbadge-purple,
-.pbadge-orange        { background: var(--black); color: var(--lime); border-color: var(--black); }
 
 /* ── Progress bar ── */
 .progress-wrap         { margin-top: 9px; display: none; }
