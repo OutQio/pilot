@@ -204,7 +204,7 @@ function readHubInputs() {
 
 btnSaveHub.addEventListener('click', async () => {
   const hub = readHubInputs();
-  if (!/^https?:\/\//.test(hub.url)) return showStatus(hubStatus, '⚠️ العنوان يجب أن يبدأ بـ https://', 'error');
+  if (!/^https:\/\//.test(hub.url)) return showStatus(hubStatus, '⚠️ العنوان يجب أن يبدأ بـ https://', 'error');
   if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
   await chrome.storage.local.set({ hub });
   showStatus(hubStatus, '✅ تم الحفظ! فعّل «تكبير الصور» من لوحة Pilot.', 'success');
@@ -213,8 +213,11 @@ btnSaveHub.addEventListener('click', async () => {
 // Like the Gemini test, a successful test also saves, so one click is enough.
 btnTestHub.addEventListener('click', async () => {
   const hub = readHubInputs();
+  // https only: the test sends the team key, which must never travel in
+  // cleartext (invariant 12).
+  if (!/^https:\/\//.test(hub.url)) return showStatus(hubStatus, '⚠️ العنوان يجب أن يبدأ بـ https://', 'error');
   if (!hub.key) return showStatus(hubStatus, '⚠️ أدخل مفتاح الفريق أولاً.', 'error');
-  showStatus(hubStatus, '⏳ جاري الاتصال بالآي ماك...', 'info', 20_000);
+  showStatus(hubStatus, '⏳ جاري الاتصال بخادم التكبير...', 'info', 20_000);
   btnTestHub.disabled = true;
   try {
     const resp = await fetch(`${hub.url}/health`, {
