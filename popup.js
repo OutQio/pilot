@@ -194,8 +194,15 @@ function showPreview(data) {
   document.getElementById('preview').classList.add('on');
 }
 
+// Why one shared flag for Copy and Paste? Both start with awaits, so a
+// double-click used to start two runs (two sets of photos in Salla, tags
+// ticked then unticked), and a Copy during a Paste would swap the product
+// underneath it. init() also re-runs when Settings change; it must not
+// re-enable Paste in the middle of one.
+let working = false;
+
 function setPasteReady(hasData) {
-  document.getElementById('btnPaste').disabled        = !hasData;
+  document.getElementById('btnPaste').disabled        = working || !hasData;
   document.getElementById('btnClear').style.display   = hasData ? 'block' : 'none';
 }
 
@@ -393,6 +400,8 @@ document.getElementById('btnSettings').addEventListener('click', () => {
 // several stores in a row and only rewrite when actually pasting.
 // ══════════════════════════════════════════════════════════════════════════════
 document.getElementById('btnCopy').addEventListener('click', async () => {
+  if (working) return;
+  working = true;
   clearStatus(copyStatus);
   copyBtn.busy('جاري الاستخراج...');
   copyBar.hide();
@@ -456,6 +465,7 @@ document.getElementById('btnCopy').addEventListener('click', async () => {
     const refused = /cannot access|cannot be scripted|must request permission/i.test(err.message);
     setStatus(copyStatus, refused ? UNREADABLE_PAGE_MSG : `❌ خطأ: ${err.message}`, 'error');
   } finally {
+    working = false;
     copyBtn.idle('نسخ من هذه الصفحة');
     setTimeout(() => copyBar.hide(), 1500);
   }
@@ -507,16 +517,20 @@ async function extractWithDOM(tab, imgLimit) {
 // PASTE
 // ══════════════════════════════════════════════════════════════════════════════
 document.getElementById('btnPaste').addEventListener('click', async () => {
+  if (working) return;
+  working = true;
   clearStatus(pasteStatus);
 
   const { productData } = await chrome.storage.local.get(['productData']);
   if (!productData) {
+    working = false;
     setStatus(pasteStatus, '⚠️ لا توجد بيانات منسوخة. اضغط نسخ أولاً.', 'error');
     return;
   }
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!isSallaTab(tab.url)) {
+    working = false;
     setStatus(
       pasteStatus,
       '❌ يرجى الانتقال إلى صفحة إضافة منتج في سلة:\nhttps://s.salla.sa/products/new',
@@ -640,12 +654,21 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     // ── Inject pasteIntoSalla from paste_salla.js then call it ───────────────
     pasteBar.show(75, '📋 جاري لصق البيانات...');
     const { settings: pasteSettings } = await chrome.storage.local.get(['settings']);
+    // Why world: 'MAIN'? Salla's form controls are Stencil components whose
+    // properties and methods (the value setter, s-select's
+    // getCachedSelectedItems, s-panel's collapsed, s-uploader's getFiles)
+    // exist only in the page's own JS world. In the default isolated world
+    // they're missing: text fields still filled via the inner <input>
+    // fallback, but tags, brand, ALT text and opening the SEO panel all
+    // silently failed (audit, 2026-12-10).
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
+      world : 'MAIN',
       files : ['paste_salla.js'],
     });
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
+      world : 'MAIN',
       func  : (t, d, imgs, extras) => pasteIntoSalla(t, d, imgs, extras),
       args  : [title, description, imagesBase64, {
         price  : productData.price?.amount ?? null,
@@ -682,6 +705,7 @@ document.getElementById('btnPaste').addEventListener('click', async () => {
     console.error('[Paste]', err);
     setStatus(pasteStatus, `❌ خطأ: ${err.message}`, 'error');
   } finally {
+    working = false;
     pasteBtn.idle('لصق البيانات في سلة');
     setTimeout(() => pasteBar.hide(), 2000);
   }

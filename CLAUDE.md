@@ -82,7 +82,9 @@ on the iMac that runs Upscayl.
    markdown fences, and braces-in-strings — all real failure modes seen in
    the wild.
 8. **`paste_salla.js` is self-contained.** It runs in the page world via
-   `chrome.scripting.executeScript({ files: ['paste_salla.js'] })` — no
+   `chrome.scripting.executeScript({ world: 'MAIN', files: ['paste_salla.js'] })`
+   — `world: 'MAIN'` is required (Salla's Stencil props/methods don't exist in
+   the default isolated world; tags, brand and ALT silently fail there) — no
    imports, no popup-scope references. Don't introduce ES modules here.
 9. **`content_copy.js` writes to `window.__copiedProduct`** in the isolated
    world (default for `chrome.scripting.executeScript`). The popup reads it
