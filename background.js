@@ -3,7 +3,7 @@
 
 // Build stamp — bump on every change so we can verify in DevTools that the
 // running service worker is the latest, not a leftover from before reload.
-console.info('[ProductCopier] background.js build 5.8.3 (audit fixes: page-world paste, safe HTML, keep-alive)');
+console.info('[ProductCopier] background.js build 5.8.4 (Salla selling rules in the rewrite prompt)');
 
 // Why a side panel instead of a popup? A popup closes the moment the user
 // clicks the page, so it can't stay open while they move from the source
@@ -744,7 +744,12 @@ function buildRewriteOnlyPrompt(title, description, sourceUrl, rules, imageCount
 
   // Why the "جودة سلة" block? Salla scores every product 0–100 and has AI
   // grade the name and description on exactly these points (help.salla.sa,
-  // "product content quality"). The store's own rules above still win; the
+  // "product content quality"). The selling rules (outcome over specs, FAB,
+  // problem-first opening, reassurance only from the source, banned filler)
+  // are adapted from Salla's own description prompt (salla.com/tools/
+  // ai-prompts/prod-desc-001). Its mobile second version is left out (Salla
+  // has one description field), and so is its «افتراض» marker, which would
+  // end up on the product page; assumptions are simply forbidden instead. The store's own rules above still win; the
   // block only fills in what they don't say. The extra fields (SEO title,
   // meta description, URL, subtitle, tags) are scored items in Salla's
   // checklist that the paste step fills.
@@ -756,10 +761,18 @@ function buildRewriteOnlyPrompt(title, description, sourceUrl, rules, imageCount
 3. حسّن النص لـ SEO العربي: أدرج الكلمات المفتاحية بشكل طبيعي في النص، لا تكرارها بشكل مبالغ
 4. اكتب حقول SEO والعنوان الفرعي والوسوم الموصوفة في شكل JSON أدناه${altsBlock}${titleRulesBlock}${descRulesBlock}${examplesBlock}
 
-معايير جودة سلة (طبّقها فيما لا تحدده قواعد المتجر):
+معايير جودة سلة (طبّقها فيما لا تحدده قواعد المتجر؛ عند أي تعارض في البنية أو اللهجة تتقدّم قواعد المتجر):
 - العنوان: يوضح نوع المنتج ويذكر العلامة التجارية أو الموديل أو أهم مواصفة، بلا رموز داخلية أو أرقام وحدها.
-- الوصف: يجيب عن: ما المنتج؟ ما أهم مميزاته؟ كيف يُستخدم؟ لمن هو؟ ويذكر الخامة والمقاسات ومحتويات العلبة إن وردت في المصدر.
-- لا تخترع مواصفات أو مزايا أو أرقاماً غير موجودة في العنوان أو الوصف الأصلي.
+- قبل الكتابة حلّل داخلياً ولا تكتب التحليل: لمن المنتج؟ ما النتيجة التي يشتريه من أجلها فعلاً (عملياً وعاطفياً)؟ وما آخر تردد عنده قبل الشراء؟
+- الوصف يبيع النتيجة التي يعيشها العميل، لا قائمة مواصفات: لكل ميزة اذكر الميزة ← ما تعنيه له ← القيمة أو الإحساس (إطار FAB).
+- الفقرة الافتتاحية تبدأ بالمشكلة أو الرغبة التي يحلّها المنتج ثم تقدّمه كحل.
+- اكتب المميزات كفوائد تخاطب القارئ مباشرة (تحصل على، تقدر، يخليك)، والمواصفات الجافة مكانها قسم المواصفات التقنية إن وُجد.
+- كن محدداً وحسياً: الملمس وطريقة الاستخدام ولحظة الاستخدام الفعلية، لا عبارات تصلح لأي سلعة.
+- يجيب الوصف عن: ما المنتج؟ ما أهم مميزاته؟ كيف يُستخدم؟ لمن هو؟ ويذكر الخامة والمقاسات ومحتويات العلبة إن وردت في المصدر.
+- طمئن العميل في الخاتمة بما ذكره المصدر فقط (ضمان، منشأ، إرجاع، محتويات العلبة)، واختمها بدعوة واضحة للشراء.
+- ممنوع: «جودة عالية»، «الأفضل»، «منتج رائع»، «نقدّم لكم»، المبالغة، والحشو.
+- الصدق: لا تنسب مكوّناً أو شهادة أو نتيجة أو رقماً أو ضماناً لم يرد في العنوان أو الوصف الأصلي، ولا تفترض شيئاً.
+- أدرج كلمات البحث التي يكتبها العميل بشكل طبيعي دون تكلّف.
 
 ${sourceUrl ? `المصدر الأصلي: ${sourceUrl}\n` : ''}العنوان الأصلي:
 ${title}
